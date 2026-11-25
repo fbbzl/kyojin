@@ -7,6 +7,7 @@
 0. 工具替换先核对空白、编码、时区和异常语义，不机械改写清晰表达式。
 1. Lombok 实体避免默认生成递归 toString 或将可变关系纳入 equals。
 2. 网络、文件和压缩工具仍执行路径、大小及目标地址校验。
+3. 集合通用操作可用 `CollUtil`，列表专用操作可用 `ListUtil`，`Map` 操作可用 `MapUtil`。调用 `CollUtil.isEmpty()` 或 `MapUtil.isEmpty()` 时，确认业务允许将 `null` 视为空。`ListUtil.partition()` 的子列表是原列表的视图，需要独立的子列表时显式复制。
 
 ## 验证
 
