@@ -4,7 +4,7 @@
 -->
 <section class="sc-task-view">
   <style>
-    .sc-task-view { --bg:#080b10; --panel:#0d1219; --panel-active:#101923; --line:#4b5869; --text:#e8edf3; --muted:#9ba8b8; --focus:#b9e2ff; --pending:#95a3b5; --active:#46b8ee; --completed:#27c9b0; --ok:#4bd882; --warn:#e9c85c; --revision:#ec9b4f; --danger:#ed7589; --unknown:#fff; --motion-period:1.8s; box-sizing:border-box; width:min(680px,100%); margin:0 auto; padding:20px; border:2px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:13px/1.6 "Segoe UI Variable","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif; }
+    .sc-task-view { --bg:#101216; --panel:#171a20; --panel-raised:#1d2127; --panel-active:#1b2028; --line:#363d47; --connector:#606c79; --text:#eef0f3; --muted:#aab3bf; --focus:#b9e2ff; --pending:#95a3b5; --active:#46b8ee; --completed:#82d9ad; --ok:#82d9ad; --warn:#e9c85c; --revision:#ec9b4f; --danger:#ed7589; --unknown:#fff; --motion-period:1.8s; box-sizing:border-box; width:min(680px,100%); margin:0 auto; padding:20px; border:2px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:13px/1.6 "Segoe UI Variable","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif; }
     .sc-task-view *, .sc-task-view *::before, .sc-task-view *::after { box-sizing:inherit; }
     .sc-task-view h3, .sc-task-view p { margin:0; }
     .sc-task-view h3 { margin-top:10px; color:var(--muted); font-size:11px; text-transform:uppercase; }
@@ -32,11 +32,12 @@
     .sc-task-view [data-sc-selected-roles] { display:flex; align-items:center; }
     .sc-task-view__selection-step { display:contents; }
     .sc-task-view__selection-role { flex:none; padding:0 6px; border:2px solid var(--line); border-radius:6px; line-height:1.6; }
-    .sc-task-view__selection-arrow { position:relative; flex:0 0 22px; height:2px; background:var(--muted); color:var(--muted); font-size:0; line-height:0; }
+    .sc-task-view__selection-arrow { position:relative; flex:0 0 22px; height:2px; background:var(--connector); color:var(--connector); font-size:0; line-height:0; }
     .sc-task-view__selection-arrow::after { content:""; position:absolute; right:0; top:50%; width:6px; height:8px; transform:translateY(-50%); background:currentColor; clip-path:polygon(0 0,100% 50%,0 100%,0 75%,50% 50%,0 25%); }
     .sc-task-view.is-running .sc-task-view__selection-arrow::before { content:""; position:absolute; top:0; left:0; width:25%; height:2px; background:linear-gradient(to right,transparent,var(--focus),#fff,transparent); pointer-events:none; animation:sc-preview-flow var(--motion-period) linear infinite; }
     @media (max-width:560px) { .sc-task-view [data-sc-selected-roles] { grid-column:1/-1; } }
     .sc-task-view__role-name { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; min-width:0; }
+    .sc-task-view__role-emoji-badge { position:relative; display:inline-flex; }
     .sc-task-view__role-emoji { position:relative; display:inline-block; font-size:18px; line-height:1.2; transform-origin:50% 75%; }
     @media (prefers-reduced-motion:no-preference) {
     .sc-task-view.is-running details.is-active .sc-task-view__role-emoji { animation:sc-fire-flicker var(--emoji-period) ease-in-out var(--emoji-delay) infinite; }
@@ -63,7 +64,7 @@
     .sc-task-view__summary-content p, .sc-task-view__summary-content ul { margin:4px 0 0; }
     .sc-task-view__summary-content ul { padding-left:18px; }
     .sc-task-view [hidden] { display:none !important; }
-    .sc-task-view__connector { position:relative; flex:0 0 36px; width:12px; min-height:36px; margin:0 auto; color:var(--muted); transform-origin:top; }
+    .sc-task-view__connector { position:relative; flex:0 0 36px; width:12px; min-height:36px; margin:0 auto; color:var(--connector); transform-origin:top; }
     .sc-task-view__connector::before { content:""; position:absolute; top:0; left:50%; width:2px; height:calc(100% - 9px); transform:translateX(-50%); background:currentColor; box-shadow:0 0 4px color-mix(in srgb,currentColor 35%,transparent); }
     .sc-task-view__connector::after { content:""; position:absolute; left:50%; bottom:3px; width:0; height:0; transform:translateX(-50%); border-left:4px solid transparent; border-right:4px solid transparent; border-top:7px solid currentColor; }
     .sc-task-view__connector.has-files { display:flex; flex-direction:column; justify-content:center; flex-basis:auto; width:100%; height:auto; padding:12px 0 18px; }
@@ -138,13 +139,19 @@
     .sc-task-view .sc-task-view__state--active { color:var(--active); }
     .sc-task-view .sc-task-view__state--completed { color:var(--completed); }
     .sc-task-view .sc-task-view__state--passed { color:var(--ok); }
+    .sc-task-view__role-state.sc-task-view__state--active { justify-self:start; padding-inline:.35em; border-radius:4px; box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--active) 42%,var(--line)); }
+    .sc-task-view__role-state.sc-task-view__state--passed { justify-self:start; padding-inline:.35em; border-radius:4px; background:color-mix(in srgb,var(--ok) 8%,var(--panel)); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ok) 28%,var(--line)); }
+    .sc-task-view__role-state.sc-task-view__state--pending { justify-self:start; padding-inline:.35em; border-radius:4px; box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pending) 42%,var(--line)); }
+    .sc-task-view__role-state.sc-task-view__state--danger { justify-self:start; padding-inline:.35em; border-radius:4px; box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--danger) 42%,var(--line)); }
+    .sc-task-view__role-state.sc-task-view__state--waiting { justify-self:start; padding-inline:.35em; border-radius:4px; box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 42%,var(--line)); }
     .sc-task-view .sc-task-view__state--danger { color:var(--danger); }
     .sc-task-view .sc-task-view__state--waiting { color:var(--warn); }
     .sc-task-view .sc-task-view__state--revision { color:var(--revision); }
     .sc-task-view .sc-task-view__state--unknown { color:var(--unknown); }
     .sc-task-view .sc-task-view__placeholder { color:#fff; }
-    .sc-task-view__detail { display:grid; gap:16px; padding:12px 0; border-top:2px solid #273241; }
+    .sc-task-view__detail { display:grid; gap:16px; padding:12px 0; border-top:2px solid var(--line); }
     .sc-task-view__detail-field, .sc-task-view__summary-content > section { min-width:0; padding:10px 12px; border:2px solid var(--line); border-radius:6px; }
+    .sc-task-view__selection-role, .sc-task-view__detail-field, .sc-task-view__summary-content > section { background:var(--panel-raised); }
     .sc-task-view .sc-task-view__detail-field > h3 { margin:0 0 8px; font-size:13px; }
     .sc-task-view__detail-content:empty { min-height:1.6em; min-height:1lh; }
     .sc-task-view [data-sc-detail-body].is-detail-revealing { animation:sc-detail-reveal 180ms ease-out 1; }
@@ -644,7 +651,10 @@
         const emoji=textElement("span",decoration.symbol);
         emoji.className="sc-task-view__role-emoji"+(decoration.motion?" "+decoration.motion:"");
         emoji.setAttribute("aria-hidden","true");
-        name.append(emoji);
+        const emojiBadge=document.createElement("span");
+        emojiBadge.className="sc-task-view__role-emoji-badge";
+        emojiBadge.append(emoji);
+        name.append(emojiBadge);
         summary.setAttribute("aria-keyshortcuts","ArrowRight");
         summary.title=copy.detailShortcut;
         status.className=`sc-task-view__role-state sc-task-view__state--${state.tone}`;

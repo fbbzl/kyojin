@@ -225,7 +225,7 @@ function assertFlow(value, receiver, reverse, name) {
     assert.equal(result.layout.viewport, mode.width, "layout must run at the exact requested iframe viewport");
     assert.ok(result.layout.scrollWidth <= mode.width, "handoff feedback must not overflow narrow or wide task views");
     assert.equal(result.layout.roleCount, 4, "handoff feedback must not insert synthetic role cards");
-    assert.deepEqual(result.shimmer.rows.map(row=>row.name),["review-with-goal"]);assert.deepEqual(result.shimmer.rows.map(row=>row.marked),[true],"the final eligible running record marks its one displayed name");for(const row of result.shimmer.rows){assert.equal(row.animation,mode.reduced?"none":"sc-status-shimmer");if(mode.reduced)assert.equal(row.color,"rgb(155, 168, 184)","reduced motion keeps the deduplicated skill static and muted");}
+    assert.deepEqual(result.shimmer.rows.map(row=>row.name),["review-with-goal"]);assert.deepEqual(result.shimmer.rows.map(row=>row.marked),[true],"the final eligible running record marks its one displayed name");for(const row of result.shimmer.rows){assert.equal(row.animation,mode.reduced?"none":"sc-status-shimmer");if(mode.reduced)assert.equal(row.color,"rgb(170, 179, 191)","reduced motion keeps the deduplicated skill static and muted");}
     assert.deepEqual(result.shimmer.identity,[true,true,true],"hover and keyboard preview changes retain both original animation objects");
     for(const phase of ["initial","hover","focus-away","focus-back","refresh"]){
       const pair=result.shimmer[phase];assert.equal(pair.length,2);
