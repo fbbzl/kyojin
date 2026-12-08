@@ -38,6 +38,8 @@ metadata:
 
 当前 `functions.exec` 每会话只定义一次 helper，所有更新串行等待；`store` 保存静态源码字符串，不保存函数。工具名以当前声明为准；首次、显式重新展示或服务端重启后，把完整权威快照作为第三参数强制发送，后续仅传变化。摘要保留结论、证据保留定位，不把日志或源码复制进快照，也不裁剪上报历史。
 
+首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。只在主编排会话中执行采集，首次和明确更新时读取，不单独刷新视图。采集器只输出同一条宿主观测中的输入量、窗口和时间；最近 60 分钟内的上下文样本才显示，压缩或过期观测不显示。请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。浏览器报告离线或有较新的明确断连时显示灰色叉。浏览器恢复在线后取消设备离线提示，晚于断连的请求完成可以确认会话连接恢复。最近 10 个完整请求参与判色，少于 10 个保持灰色未知。重试比例 0–3 为绿、4–7 为黄、8–10 为红。无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。
+
 ```javascript
 store("sc-update", `async (viewId, change, initial) => {
 const key = "sc-snapshot:" + viewId, saved = initial ?? load(key);
@@ -45,6 +47,32 @@ if (!saved || saved.view_id !== viewId) throw new Error("缺少当前任务缓�
 const before = JSON.stringify(saved), snapshot = JSON.parse(before);
 change(snapshot);
 if (initial == null && load("sc-current-view") === viewId && JSON.stringify(snapshot) === before) return;
+const directory = load("sc-telemetry-workdir");
+if (directory && snapshot.work_unit) {
+  const existingTelemetry = snapshot.work_unit.telemetry ?? {};
+  const legacyDisconnects = Array.isArray(existingTelemetry.request_events)
+    ? existingTelemetry.request_events.filter(event => event?.kind === "final_disconnect").map(event => event.observed_at_ms)
+    : [];
+  let telemetry = {};
+  try {
+    const sample = await tools.exec_command({ cmd: "node --no-warnings ./collect-telemetry.js", workdir: directory, login: false, max_output_tokens: 1024 });
+    if (sample.exit_code === 0) telemetry = JSON.parse(sample.output);
+  } catch { /* Optional telemetry cannot interrupt an authorized workflow update. */ }
+  const now = Date.now(), cutoff = now - 3600000;
+  const samples = (telemetry.request_samples ?? []).filter(sample =>
+    sample && Number.isSafeInteger(sample.observed_at_ms) && sample.observed_at_ms >= cutoff &&
+    sample.observed_at_ms <= now && typeof sample.retried === "boolean"
+  ).sort((first, second) => first.observed_at_ms - second.observed_at_ms).slice(-10);
+  const disconnect = Math.max(-1, ...[existingTelemetry.final_disconnect_at_ms, ...legacyDisconnects].filter(timestamp =>
+    Number.isSafeInteger(timestamp) && timestamp >= Math.max(0, cutoff) && timestamp <= now
+  ));
+  snapshot.work_unit.telemetry = {
+    ...(telemetry.context && Number.isSafeInteger(telemetry.context.observed_at_ms) &&
+        telemetry.context.observed_at_ms >= cutoff && telemetry.context.observed_at_ms <= now ? { context: telemetry.context } : {}),
+    ...(samples.length ? { request_samples: samples } : {}),
+    ...(disconnect >= 0 ? { final_disconnect_at_ms: disconnect } : {})
+  };
+}
 store("sc-current-view", null);
 const result = await tools.mcp__survey_corps_task_view__show_sc_task_view({ snapshot });
 for (const item of result.content ?? []) if (item.type === "text") text(item.text);
@@ -106,6 +134,13 @@ work_unit:
   evidence: []
   next_action:
   metrics:                # 服务端自动填充 elapsed_ms；首次可提供实测基线，UI 展示任务累计耗时
+  telemetry:              # 可选；原顶栏的上下文用量与当前会话请求状态，旧快照缺字段时隐藏
+    context:              # 最近一次主会话模型输入，input_tokens / window_tokens
+      input_tokens:
+      window_tokens:
+      observed_at_ms:
+    request_samples: []   # 最近 60 分钟最多 10 条完整请求 {observed_at_ms, retried}；同一请求多次重试只计一次
+    final_disconnect_at_ms: # 可选：仅已确认的连接断开时间，Unix 毫秒；之后的请求完成可证实恢复
 view_id:                 # 必填；稳定逻辑 ID，格式为 sc-task-view:<work_unit_id>，UI 不展示
 state:                   # 必填；编排者计算的唯一当前状态，不由 handoffs 数组推断
 resume_state:            # needs_revalidation 或首次暂停/补材料时必填；声明恢复阶段
@@ -136,7 +171,7 @@ handoffs: []             # 权威交接记录；不在 UI 中逐条展示
 
 角色名称标记固定为：REQ 为 Hange、DEV 为 Eren、CR 为 Armin、QA 为 Mikasa。名称仅用于角色标记，不在任务视图中展示，不代表 subagent 名称或身份，不参与状态、交接、权限或完成门禁。视图标题仅显示 REQ、DEV、CR、QA。
 
-编排者每次构建快照时，按当前任务填写 `task_type`、实际参与的 `roles` 和 `role_selection_reason`；顶部不展示项目名、视图 ID 或 subagent 名称。MCP server 为包含 object `work_unit` 的快照自动填充 `work_unit.metrics.elapsed_ms` 和选中角色的 `role_details.<role>.metrics.elapsed_ms`，使用当前服务会话的单调时钟。任务耗时累计各角色活动时段的并集，不能把并行角色数字相加作为任务总量；角色耗时分别累计。计时只认所选角色自身 `status=running`，也不根据 `dev_in_progress` 等任务总状态推断角色运行；显式等待用户、暂停、等待、全局 blocked、测试通过、完成、失败或取消状态会停止全部计时；cr_blocked、qa_failed、qa_conditional 下若有显式 `running` 角色，仍累计返修耗时，无 `running` 角色则不累计，其他未知状态不自行推断活动角色。首次观测的任务或角色可以用非负安全整数 `elapsed_ms` 作实测基线，未提供时从 0 开始；服务入口按 Schema 拒绝非法指标值；后续回传值不覆盖服务端累计值，避免重复累计。Token 用量不再采集或展示；旧 `total_tokens` 字段仅兼容透传。视图不得自行计时、推算或求和。`project_mcps` 只填写已在当前项目生效的 MCP 名称（例如 `codegraph`）：必须同时具备当前项目已初始化的证据和当前会话工具可用性，缺任一项都不填写；不填写地址、参数、密钥或未经确认的候选项。名称会转为小写，且仅接受字母开头、由字母、数字、`.`、`_`、`-` 组成的 1–64 字符标识。有效值在左上角以默认折叠的“项目 MCP”展示，无值时完全隐藏，视图不得读取或推断本机宿主配置。参与角色只展示 `work_unit.roles` 中规范化、去重后的 req/dev/cr/qa，未提供有效角色时显示“尚未选择”，不根据状态猜测参与链。任务上下文中的 `scope`、`acceptance`、`environment` 保留在权威快照中但不在 UI 展示。主流程仍止于 QA 卡，任务总结只读组织现有字段，最多展示三组：`summary` 为“结果”短段落、`verified_scope` 为“已验证”列表、`unverified_scope` 与 `risks` 为“注意事项”列表（分别保留“未验证：”“风险：”前缀）。`summary` 只接受字符串；三个列表字段只接受字符串数组；任务总结不消费 `next_action`，该字段仍保留在权威快照及工作流中。字符串去首尾空白，非法类型和空白项不展示，无内容分组不占位，字段缺省不推断为通过或无风险；全部为空时正文留白，保留“任务总结”标题和容器；不从角色摘要推造结果。完成快照由编排者填写真实 `work_unit.summary` 与验证范围，兼容旧快照缺失字段；用户明确填写的字面“暂无总结”仍按有效内容保留。旧 `summary` 单字符串保持可读，不解析 Markdown 或自动改写；详情与总结分组复用现有 section，以轻量独立边框包住标题和段落/列表，纵向排列，不增加包装、折叠或动画。总结不是额外角色或完成门禁。任务达到既有耗时结束态（成功完成、测试通过、失败、取消或跳过）或显式 `work_unit.execution_finished=true` 且所有选中角色均无精确 `status=running` 时，桌面右侧默认展示“任务总结”；总结期间悬停或聚焦角色不能替换任务结论。未标记 `execution_finished` 的进行中、暂停、等待、阻断、待用户确认状态，以及任何仍有运行角色的快照，均不展示任务总结，视图不再保留底部独立总结框。窄屏仅在上述结束条件成立时显示同一个详情区域中的总结，角色详情仍在原卡片中内联展开，悬停或聚焦角色不替换窄屏总结。缺少 `summary` 时仅以当前状态作为结论，不推断通过或无风险。总结与角色详情共用自然尺寸保留区，切换不压缩展开空间；文本一律经 textContent 输出。横向归属线保留移动亮条，不显示箭头尖，竖向流转箭头不变；角色边框呼吸、横线亮条和进行中文字流光共用 1.8 秒 CSS 周期，缓动和相位不强制同步，减少动态偏好仍禁用全部动画。
+编排者每次构建快照时，按当前任务填写 `task_type`、实际参与的 `roles` 和 `role_selection_reason`；顶部不展示项目名、视图 ID 或 subagent 名称。MCP server 为包含 object `work_unit` 的快照自动填充 `work_unit.metrics.elapsed_ms` 和选中角色的 `role_details.<role>.metrics.elapsed_ms`，使用当前服务会话的单调时钟。任务耗时累计各角色活动时段的并集，不能把并行角色数字相加作为任务总量；角色耗时分别累计。计时只认所选角色自身 `status=running`，也不根据 `dev_in_progress` 等任务总状态推断角色运行；显式等待用户、暂停、等待、全局 blocked、测试通过、完成、失败或取消状态会停止全部计时；cr_blocked、qa_failed、qa_conditional 下若有显式 `running` 角色，仍累计返修耗时，无 `running` 角色则不累计，其他未知状态不自行推断活动角色。首次观测的任务或角色可以用非负安全整数 `elapsed_ms` 作实测基线，未提供时从 0 开始；服务入口按 Schema 拒绝非法指标值；后续回传值不覆盖服务端累计值，避免重复累计。旧累计 `total_tokens` 仅兼容透传。视图不得自行计时、推算耗时；上下文用量与本会话请求重试情况读取本任务的 `telemetry`。`project_mcps` 只填写已在当前项目生效的 MCP 名称（例如 `codegraph`）：必须同时具备当前项目已初始化的证据和当前会话工具可用性，缺任一项都不填写；不填写地址、参数、密钥或未经确认的候选项。名称会转为小写，且仅接受字母开头、由字母、数字、`.`、`_`、`-` 组成的 1–64 字符标识。有效值在左上角以默认折叠的“项目 MCP”展示，无值时完全隐藏，视图不得读取或推断本机宿主配置。参与角色只展示 `work_unit.roles` 中规范化、去重后的 req/dev/cr/qa，未提供有效角色时显示“尚未选择”，不根据状态猜测参与链。任务上下文中的 `scope`、`acceptance`、`environment` 保留在权威快照中但不在 UI 展示。主流程仍止于 QA 卡，任务总结只读组织现有字段，最多展示三组：`summary` 为“结果”短段落、`verified_scope` 为“已验证”列表、`unverified_scope` 与 `risks` 为“注意事项”列表（分别保留“未验证：”“风险：”前缀）。`summary` 只接受字符串；三个列表字段只接受字符串数组；任务总结不消费 `next_action`，该字段仍保留在权威快照及工作流中。字符串去首尾空白，非法类型和空白项不展示，无内容分组不占位，字段缺省不推断为通过或无风险；全部为空时正文留白，保留“任务总结”标题和容器；不从角色摘要推造结果。完成快照由编排者填写真实 `work_unit.summary` 与验证范围，兼容旧快照缺失字段；用户明确填写的字面“暂无总结”仍按有效内容保留。旧 `summary` 单字符串保持可读，不解析 Markdown 或自动改写；详情与总结分组复用现有 section，以轻量独立边框包住标题和段落/列表，纵向排列，不增加包装、折叠或动画。总结不是额外角色或完成门禁。任务达到既有耗时结束态（成功完成、测试通过、失败、取消或跳过）或显式 `work_unit.execution_finished=true` 且所有选中角色均无精确 `status=running` 时，桌面右侧默认展示“任务总结”；总结期间悬停或聚焦角色不能替换任务结论。未标记 `execution_finished` 的进行中、暂停、等待、阻断、待用户确认状态，以及任何仍有运行角色的快照，均不展示任务总结，视图不再保留底部独立总结框。窄屏仅在上述结束条件成立时显示同一个详情区域中的总结，角色详情仍在原卡片中内联展开，悬停或聚焦角色不替换窄屏总结。缺少 `summary` 时仅以当前状态作为结论，不推断通过或无风险。总结与角色详情共用自然尺寸保留区，切换不压缩展开空间；文本一律经 textContent 输出。横向归属线保留移动亮条，不显示箭头尖，竖向流转箭头不变；角色边框呼吸、横线亮条和进行中文字流光共用 1.8 秒 CSS 周期，缓动和相位不强制同步，减少动态偏好仍禁用全部动画。
 
 耗时在角色启动、状态变化与空参数恢复视图时结算，不使用页面定时器或轮询；必须及时发送暂停和结束快照，服务端无法知道未上报的状态变化。相同 `view_id` 在当前服务会话中恢复不会重置，最多保留 128 个计时记录；达到上限后明确拒绝新任务，不静默淘汰旧记录。记录只存内存，服务重启后不能恢复未保存的历史时段，只能从重新提供的实测基线或 0 开始。无 object `work_unit` 的纯视图快照保持原样，不生成新计时记录；但同一 `view_id` 的显式停止状态仍会结算并暂停已有计时，纯快照不启动或恢复计时。
 

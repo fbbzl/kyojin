@@ -8,9 +8,22 @@
     .sc-task-view *, .sc-task-view *::before, .sc-task-view *::after { box-sizing:inherit; }
     .sc-task-view h3, .sc-task-view p { margin:0; }
     .sc-task-view h3 { margin-top:10px; color:var(--muted); font-size:11px; text-transform:uppercase; }
-    .sc-task-view .sc-task-view__git { min-width:0; color:var(--muted); font-size:11px; text-align:left; overflow-wrap:anywhere; }
+    .sc-task-view__header-left { display:flex; align-items:flex-start; align-content:start; flex-wrap:wrap; gap:6px 12px; min-width:0; }
+    .sc-task-view .sc-task-view__git { min-width:0; margin:0; color:var(--muted); font-size:11px; text-align:left; overflow-wrap:anywhere; }
     .sc-task-view__header { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:8px 12px; padding-bottom:14px; border-bottom:2px solid var(--line); }
     .sc-task-view__topbar { display:grid; grid-column:1/-1; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:12px; }
+    .sc-task-view__telemetry { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; color:var(--muted); font-size:11px; }
+    .sc-task-view__context-pack { display:flex; align-items:center; gap:5px; min-width:0; }
+    .sc-task-view__request-pack { display:flex; flex:none; }
+    .sc-task-view__usage-track { display:block; flex:0 1 clamp(56px,14vw,112px); width:clamp(56px,14vw,112px); min-width:0; height:5px; overflow:hidden; border-radius:3px; background:var(--line); }
+    .sc-task-view__usage-fill { display:block; width:0; height:100%; border-radius:inherit; background:var(--active); }
+    .sc-task-view__usage-percent { color:var(--text); font-weight:600; white-space:nowrap; }
+    .sc-task-view__request-icon { flex:none; width:17px; height:17px; color:var(--muted); }
+    .sc-task-view__request-pack[data-state="green"] .sc-task-view__request-icon { color:#71b68a; }
+    .sc-task-view__request-pack[data-state="yellow"] .sc-task-view__request-icon { color:#c5a65c; }
+    .sc-task-view__request-pack[data-state="red"] .sc-task-view__request-icon { color:#c57983; }
+    .sc-task-view__request-pack [data-sc-offline-x] { display:none; }
+    .sc-task-view__request-pack[data-state="offline"] [data-sc-offline-x] { display:inline; }
     .sc-task-view__project-mcps { grid-column:1; justify-self:start; max-width:100%; border:0; background:transparent; }
     .sc-task-view__project-mcps > summary { display:flex; align-items:center; gap:6px; padding:5px 0; color:var(--muted); font-weight:400; }
     .sc-task-view__project-mcps > summary:hover { color:var(--focus); }
@@ -192,7 +205,18 @@
   </style>
   <header class="sc-task-view__header">
     <div class="sc-task-view__topbar">
-      <p class="sc-task-view__git" data-sc-git data-sc-aria="gitInfo" hidden></p>
+      <div class="sc-task-view__header-left">
+        <p class="sc-task-view__git" data-sc-git data-sc-aria="gitInfo" hidden></p>
+        <div class="sc-task-view__telemetry" data-sc-telemetry hidden>
+          <span class="sc-task-view__context-pack" data-sc-context-usage>
+            <span class="sc-task-view__usage-track" data-sc-usage-track aria-hidden="true"><span class="sc-task-view__usage-fill" data-sc-usage-fill></span></span>
+            <strong class="sc-task-view__usage-percent" data-sc-usage-percent></strong>
+          </span>
+          <span class="sc-task-view__request-pack" data-sc-request-pack data-state="unknown">
+            <svg class="sc-task-view__request-icon" data-sc-request-icon viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" role="img"><title data-sc-request-title></title><path d="M2 7.5a12 12 0 0 1 16 0M5 10.5a7.5 7.5 0 0 1 10 0M8 13.5a3 3 0 0 1 4 0M10 16.5h.01"/><path data-sc-offline-x d="m5 5 10 10M15 5 5 15" stroke-width="2.4"/></svg>
+          </span>
+        </div>
+      </div>
       <span class="sc-task-view__status" data-sc-field="state" aria-live="polite"></span>
     </div>
     <details class="sc-task-view__project-mcps" data-sc-project-mcps hidden>
@@ -234,6 +258,11 @@
           view:"SC 任务流程",gitInfo:"Git 信息",projectMcp:"项目 MCP",playAnimation:"播放动画",
           playAnimationLabel:"播放任务视图动画",workflow:"SC 到 QA 的主工作流程",taskType:"任务类型",
           roles:"参与角色",roleReason:"选择原因",taskElapsed:"累计耗时",taskDetails:"任务信息",currentFile:"当前操作文件",
+          contextRange:(input,window)=>`上下文用量 · ${input} / ${window} 个 token`,telemetryEmpty:"暂无数据",
+          deviceOffline:"当前设备离线",connectionDown:"已确认连接断开",
+          requestAria:(state,retried,count)=>count<10?"过去 60 分钟内已观测 "+count+"/10 次完整请求，样本不足":
+            "过去 60 分钟内最近 10 次已结束请求中，"+retried+" 次发生重试（"+
+              (state==="green"?"低":state==="yellow"?"中":"高")+"）",
           roleElapsed:"耗时 ",rolesEmpty:"尚未选择",unknownStatus:"未知状态",missingStatus:"状态未提供",
           detailShortcut:"按 → 键进入右侧详情",summary:"摘要",evidence:"必要证据",risks:"风险",
           taskSummary:"任务总结",result:"结果",verified:"已验证",notes:"注意事项",
@@ -248,6 +277,11 @@
           view:"SC task workflow",gitInfo:"Git information",projectMcp:"Project MCPs",playAnimation:"Play animation",
           playAnimationLabel:"Play task view animation",workflow:"SC to QA workflow",taskType:"Task type",
           roles:"Roles",roleReason:"Selection reason",taskElapsed:"Total elapsed",taskDetails:"Task details",currentFile:"Current file",
+          contextRange:(input,window)=>`Context usage · ${input} / ${window} tokens`,telemetryEmpty:"No data",
+          deviceOffline:"Device is offline",connectionDown:"Connection confirmed down",
+          requestAria:(state,retried,count)=>count<10?"Past 60 minutes: "+count+"/10 completed request samples; insufficient data":
+            "Past 60 minutes, last 10 completed requests: "+retried+"/10 retried, "+
+              (state==="green"?"low":state==="yellow"?"medium":"high")+" retry rate",
           roleElapsed:"Elapsed ",rolesEmpty:"None selected",unknownStatus:"Unknown status",missingStatus:"Status unavailable",
           detailShortcut:"Press the Right Arrow key to enter details",summary:"Summary",evidence:"Required evidence",risks:"Risks",
           taskSummary:"Task summary",result:"Result",verified:"Verified",notes:"Notes",
@@ -351,6 +385,82 @@
         const finished=root.__scSummaryInPreview;
         root.querySelector('[data-sc-metric="task-elapsed"]').hidden=!finished;
         root.querySelector('[data-sc-task-elapsed-label]').hidden=!finished;
+      }
+      const validObservation=value=>validMetric(value)&&value<=8640000000000000;
+      const TELEMETRY_WINDOW_MS=3600000;
+      const requestStatusByPack=new WeakMap();
+      const refreshRequestStatuses=()=>{
+        const now=Date.now();
+        document.querySelectorAll("[data-sc-request-pack]").forEach(pack=>{
+          const latest=requestStatusByPack.get(pack);
+          if (latest) renderRequestStatus(pack,latest.telemetry,latest.copy,now);
+        });
+      };
+      window.addEventListener("online",refreshRequestStatuses);
+      window.addEventListener("offline",refreshRequestStatuses);
+      function renderContextUsage(node,context,locale,copy,now) {
+        const {input_tokens:input,window_tokens:window,observed_at_ms:observed}=asObject(context);
+        const track=node.querySelector("[data-sc-usage-track]"),fill=node.querySelector("[data-sc-usage-fill]"),percent=node.querySelector("[data-sc-usage-percent]");
+        const fresh=validObservation(observed)&&observed<=now&&now-observed<=TELEMETRY_WINDOW_MS;
+        if (!fresh||!validMetric(input)||!validMetric(window)||!window||input>window) {
+          fill.style.width="0";
+          track.setAttribute("aria-hidden","true");
+          track.removeAttribute("role");
+          track.removeAttribute("aria-valuenow");
+          track.removeAttribute("aria-valuemin");
+          track.removeAttribute("aria-valuemax");
+          track.removeAttribute("aria-label");
+          node.removeAttribute("title");
+          percent.textContent=copy.telemetryEmpty;
+          return;
+        }
+        const ratio=input/window,number=new Intl.NumberFormat(locale);
+        const detail=copy.contextRange(number.format(input),number.format(window));
+        const shown=new Intl.NumberFormat(locale,{style:"percent",maximumFractionDigits:1}).format(ratio);
+        fill.style.width=`${ratio*100}%`;
+        track.removeAttribute("aria-hidden");
+        track.setAttribute("role","meter");
+        track.setAttribute("aria-valuemin","0");
+        track.setAttribute("aria-valuemax","100");
+        track.setAttribute("aria-valuenow",`${ratio*100}`);
+        track.setAttribute("aria-label",detail);
+        node.title=detail;
+        percent.textContent=shown;
+      }
+      function renderRequestStatus(pack,telemetry,copy,now) {
+        const samples=Array.isArray(telemetry?.request_samples)?telemetry.request_samples.filter(sample=>
+          sample&&validObservation(sample.observed_at_ms)&&sample.observed_at_ms<=now&&
+          now-sample.observed_at_ms<=TELEMETRY_WINDOW_MS&&typeof sample.retried==="boolean"
+        ).sort((first,second)=>first.observed_at_ms-second.observed_at_ms).slice(-10):[];
+        const retried=samples.filter(sample=>sample.retried).length,count=samples.length;
+        const legacyEvents=Array.isArray(telemetry?.request_events)?telemetry.request_events:[];
+        const disconnects=[telemetry?.final_disconnect_at_ms,...legacyEvents
+          .filter(event=>event?.kind==="final_disconnect").map(event=>event.observed_at_ms)];
+        const latestSample=samples.at(-1)?.observed_at_ms??-1;
+        const freshDisconnect=disconnects.some(disconnect=>validObservation(disconnect)&&disconnect<=now&&
+          now-disconnect<=TELEMETRY_WINDOW_MS&&disconnect>latestSample);
+        const offline=navigator.onLine===false?copy.deviceOffline:freshDisconnect?copy.connectionDown:"";
+        const state=offline?"offline":count<10?"unknown":retried<=3?"green":retried<=7?"yellow":"red";
+        const aria=offline||copy.requestAria(state,retried,count);
+        pack.dataset.state=state;
+        const icon=pack.querySelector("[data-sc-request-icon]"),title=pack.querySelector("[data-sc-request-title]");
+        icon.setAttribute("aria-label",aria);
+        icon.setAttribute("title",aria);
+        title.textContent=aria;
+        pack.title=aria;
+      }
+      function renderTaskTelemetry(root,work,locale,copy) {
+        const telemetry=work.telemetry,visible=telemetry!==null&&typeof telemetry==="object"&&!Array.isArray(telemetry);
+        const container=root.querySelector("[data-sc-telemetry]"),context=root.querySelector("[data-sc-context-usage]"),pack=root.querySelector("[data-sc-request-pack]");
+        container.hidden=!visible;
+        if (visible) {
+          const now=Date.now();
+          renderContextUsage(context,telemetry.context,locale,copy,now);
+          requestStatusByPack.set(pack,{telemetry,copy});
+          renderRequestStatus(pack,telemetry,copy,now);
+        } else {
+          requestStatusByPack.delete(pack);
+        }
       }
       function isExecutionFinished(work,state,selected,details) {
         return (finishedStatuses.has(normalizedStatus(state))||asObject(work).execution_finished===true)&&
@@ -852,6 +962,7 @@
         root.__scRoleDetails=details;
         root.__scSummaryInPreview=isExecutionFinished(work,state,selectedRoles,details);
         renderTaskMetrics(root,work,copy);
+        renderTaskTelemetry(root,work,locale,copy);
         root.__scDebugMode=asObject(options).debug===true;
         const playButton=root.querySelector("[data-sc-play-animation]");
         if (playButton) playButton.hidden=!root.__scDebugMode;

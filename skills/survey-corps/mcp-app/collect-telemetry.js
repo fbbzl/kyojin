@@ -1,0 +1,186 @@
+"use strict";
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const MAX_ROLLOUT_BYTES = 32 * 1024 * 1024;
+const MAX_DIRECTORY_ENTRIES = 8192;
+const REQUEST_WINDOW_MS = 3600000;
+const MAX_REQUEST_LOGS = 512;
+const THREAD_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const DATE_SEGMENTS = [/^\d{4}$/, /^\d{2}$/, /^\d{2}$/];
+
+function findRollout(sessionRoot, threadId) {
+  const suffix = `-${threadId.toLowerCase()}.jsonl`;
+  let remaining = MAX_DIRECTORY_ENTRIES;
+  let match;
+  function visit(directory, depth) {
+    const handle = fs.opendirSync(directory);
+    try {
+      for (let entry; (entry = handle.readSync()); ) {
+        if (--remaining < 0) return false;
+        const name = entry.name;
+        if (depth < DATE_SEGMENTS.length) {
+          if (entry.isDirectory() && DATE_SEGMENTS[depth].test(name) && !visit(path.join(directory, name), depth + 1)) return false;
+        } else if (entry.isFile() && name.startsWith("rollout-") && name.toLowerCase().endsWith(suffix)) {
+          if (match) return false;
+          match = path.join(directory, name);
+        }
+      }
+      return true;
+    } finally {
+      handle.closeSync();
+    }
+  }
+  return visit(sessionRoot, 0) ? match : undefined;
+}
+
+function usageObservation(record) {
+  const info = record.payload.info;
+  const input = info?.last_token_usage?.input_tokens;
+  const window = info?.model_context_window;
+  const observed = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
+  if (!Number.isSafeInteger(input) || input < 0 || !Number.isSafeInteger(window) || window < 1 || input > window ||
+      !Number.isSafeInteger(observed) || observed < 0) return undefined;
+  return { input_tokens: input, window_tokens: window, observed_at_ms: observed };
+}
+
+function isMainRollout(record, threadId) {
+  const meta = record.payload;
+  return record.type === "session_meta" && typeof meta?.id === "string" &&
+    meta.id.toLowerCase() === threadId.toLowerCase() && meta.thread_source === "user" &&
+    typeof meta.source === "string" && meta.source !== "subagent";
+}
+
+function collectRollout(bytes, threadId) {
+  let context;
+  for (let start = 0, end; (end = bytes.indexOf(10, start)) !== -1; start = end + 1) {
+    const line = bytes.toString("utf8", start, end).trim();
+    if (!line && start > 0) continue;
+    const record = JSON.parse(line);
+    if (start === 0) {
+      if (!isMainRollout(record, threadId)) return undefined;
+      continue;
+    }
+    if (record.type === "session_meta") return undefined;
+    if (record.type === "compacted" || (record.type === "event_msg" && record.payload?.type === "context_compacted")) {
+      context = undefined;
+    } else if (record.type === "event_msg" && record.payload?.type === "token_count" && record.payload.info != null) {
+      context = usageObservation(record);
+    }
+  }
+  // The writer may still be appending the final record, so only complete lines count.
+  return bytes.includes(10) ? (context ? { context } : {}) : undefined;
+}
+
+function readRequestSamples(database, threadId, now) {
+  const cutoff = now - REQUEST_WINDOW_MS;
+  // Copy only the lifecycle classification, exact turn ID and timestamp out of SQLite.
+  const rows = database.prepare(`
+      WITH candidates AS (
+        SELECT id, ts, ts_nanos, ts * 1000 + CAST(ts_nanos / 1000000 AS INTEGER) AS observed_at_ms,
+          substr(feedback_log_body, 1, 4096) AS marker,
+          instr(substr(feedback_log_body, 1, 4096), ' turn.id=') AS span_offset,
+          CASE target WHEN 'codex_core::session::turn' THEN '}: post sampling token usage '
+            ELSE '}: stream disconnected ' END AS event_prefix,
+          CASE target WHEN 'codex_core::session::turn' THEN 'completed' ELSE 'retry' END AS event_kind
+        FROM logs
+        WHERE thread_id = ? AND ts BETWEEN ? AND ?
+          AND ts_nanos BETWEEN 0 AND 999999999 AND module_path = target
+          AND ((target = 'codex_core::session::turn' AND level = 'TRACE')
+            OR (target = 'codex_core::responses_retry' AND level = 'WARN'))
+      ), events AS (
+        SELECT *, substr(marker, instr(marker, event_prefix) + length(event_prefix) - 1) AS event_body
+        FROM candidates
+        WHERE observed_at_ms BETWEEN ? AND ? AND instr(marker, event_prefix) > span_offset
+      ), lifecycle AS (
+        SELECT *, instr(event_body, ' turn_id=') AS turn_offset,
+          instr(event_body, ' sampling_error=') AS error_offset
+        FROM events
+        WHERE (event_kind = 'completed' AND instr(event_body, ' model_needs_follow_up=') > 0
+            AND instr(event_body, ' total_usage_tokens=') > 0)
+          OR (event_kind = 'retry' AND instr(event_body, ' retrying ') > 0
+            AND instr(event_body, ' max_retries=') > 0 AND instr(event_body, ' retries=') > 0)
+      )
+      SELECT event_kind, observed_at_ms,
+        CASE WHEN span_offset > 0
+          AND turn_offset > 0 AND (error_offset = 0 OR turn_offset < error_offset)
+          AND substr(event_body, turn_offset + 45, 1) = ' '
+          AND (
+            (substr(marker, span_offset + 9, 1) = '"' AND substr(marker, span_offset + 46, 1) = '"'
+              AND substr(marker, span_offset + 10, 36) = substr(event_body, turn_offset + 9, 36))
+            OR (substr(marker, span_offset + 45, 1) IN (' ', '}')
+              AND substr(marker, span_offset + 9, 36) = substr(event_body, turn_offset + 9, 36))
+          )
+          THEN substr(event_body, turn_offset + 9, 36) END AS turn_id
+      FROM lifecycle
+      ORDER BY ts DESC, ts_nanos DESC, id DESC
+      LIMIT ?
+  `).all(threadId, Math.floor(cutoff / 1000), Math.floor(now / 1000), cutoff, now, MAX_REQUEST_LOGS + 1);
+  // Truncated or unlinked lifecycle records cannot establish an unambiguous sample.
+  if (rows.length > MAX_REQUEST_LOGS || rows.some(row => !THREAD_ID.test(row.turn_id))) return [];
+  const retriedTurns = new Set();
+  const samples = [];
+  for (const { event_kind, observed_at_ms, turn_id } of rows.reverse()) {
+    const turn = turn_id.toLowerCase();
+    if (event_kind === "retry") retriedTurns.add(turn);
+    else samples.push({ observed_at_ms, retried: retriedTurns.delete(turn) });
+  }
+  return samples.slice(-10);
+}
+
+function collectRequestSamples(codexHome, threadId, now) {
+  let database;
+  try {
+    const file = path.join(codexHome, "logs_2.sqlite");
+    if (!fs.lstatSync(file).isFile()) return [];
+    const { DatabaseSync } = require("node:sqlite");
+    database = new DatabaseSync(file, { readOnly: true });
+    return readRequestSamples(database, threadId, now);
+  } catch (error) {
+    if (typeof error?.code === "string") return [];
+    throw error;
+  } finally {
+    database?.close();
+  }
+}
+
+function collectTelemetry(threadId, codexHome) {
+  if (typeof threadId !== "string" || !THREAD_ID.test(threadId) || !codexHome || !path.isAbsolute(codexHome)) return {};
+  try {
+    const codexRoot = fs.realpathSync(codexHome);
+    const root = path.join(codexRoot, "sessions");
+    if (!fs.lstatSync(root).isDirectory()) return {};
+    const file = findRollout(root, threadId);
+    if (!file) return {};
+    const handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const stat = fs.fstatSync(handle), { size } = stat;
+      if (!stat.isFile() || size === 0 || size > MAX_ROLLOUT_BYTES) return {};
+      const bytes = Buffer.alloc(size);
+      let offset = 0;
+      while (offset < size) {
+        const count = fs.readSync(handle, bytes, offset, size - offset, offset);
+        if (count === 0) return {};
+        offset += count;
+      }
+      const telemetry = collectRollout(bytes, threadId);
+      if (!telemetry) return {};
+      const samples = collectRequestSamples(codexRoot, threadId, Date.now());
+      return samples.length ? { ...telemetry, request_samples: samples } : telemetry;
+    } finally {
+      fs.closeSync(handle);
+    }
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof TypeError || typeof error?.code === "string") return {};
+    throw error;
+  }
+}
+
+if (require.main === module) {
+  const telemetry = collectTelemetry(process.env.CODEX_THREAD_ID, process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
+  process.stdout.write(`${JSON.stringify(telemetry)}\n`);
+}
+
+module.exports = { collectRollout, readRequestSamples };

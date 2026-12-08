@@ -50,7 +50,8 @@
         "risks": { "$ref": "#/definitions/stringList" },
         "evidence": { "$ref": "#/definitions/stringList" },
         "next_action": { "type": "string" },
-        "metrics": { "$ref": "#/definitions/metrics" }
+        "metrics": { "$ref": "#/definitions/metrics" },
+        "telemetry": { "$ref": "#/definitions/taskTelemetry" }
       },
       "additionalProperties": true
     },
@@ -99,11 +100,59 @@
           "minimum": 0,
           "maximum": 9007199254740991,
           "deprecated": true,
-          "description": "Legacy passthrough; token use is not collected or displayed."
+          "description": "Legacy cumulative usage passthrough; never displayed."
         }
       },
       "additionalProperties": false
     },
+    "taskTelemetry": {
+      "type": "object",
+      "properties": {
+        "context": {
+          "type": "object",
+          "description": "Latest main-thread model input and context window from the same host observation.",
+          "required": ["input_tokens", "window_tokens", "observed_at_ms"],
+          "properties": {
+            "input_tokens": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "window_tokens": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+            "observed_at_ms": { "$ref": "#/definitions/observedAt" }
+          },
+          "additionalProperties": false
+        },
+        "request_samples": {
+          "type": "array",
+          "description": "Up to ten most recent completed requests from the current session within the last 60 minutes; retry status is per request.",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": ["observed_at_ms", "retried"],
+            "properties": {
+              "observed_at_ms": { "$ref": "#/definitions/observedAt" },
+              "retried": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "final_disconnect_at_ms": { "$ref": "#/definitions/observedAt" },
+        "request_events": {
+          "type": "array",
+          "deprecated": true,
+          "description": "Legacy event format; retry records are incomplete and cannot determine the current state.",
+          "maxItems": 24,
+          "items": {
+            "type": "object",
+            "required": ["kind", "observed_at_ms"],
+            "properties": {
+              "kind": { "enum": ["request_retry", "final_disconnect"] },
+              "observed_at_ms": { "$ref": "#/definitions/observedAt" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "observedAt": { "type": "integer", "minimum": 0, "maximum": 8640000000000000 },
     "fileActivity": {
       "type": "object",
       "required": ["current"],

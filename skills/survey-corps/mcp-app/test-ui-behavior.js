@@ -5,11 +5,12 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
-const chrome = [
+const browser = [process.env.SC_BROWSER_PATH,
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-].find(fs.existsSync);
-assert.ok(chrome, "Chrome is required for the SC UI behavior regression test");
+  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+].filter(Boolean).find(fs.existsSync);
+assert.ok(browser, "Chrome or Edge is required for the SC UI behavior regression test");
 
 const template = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-ui-behavior-"));
@@ -160,7 +161,51 @@ for(const [name,value] of [['zero',0],['false',false],['literal','未提供'],['
 }
 const missingStateLabels=[];for(const status of [undefined,null,'']){window.renderSurveyCorpsTaskView(root,{state:'dev_in_progress',work_unit:{roles:['dev']},role_details:{dev:{status,subskills:[{name:'tech-select',status,summary:'有效记录'}]}}});missingStateLabels.push({role:root.querySelector('[data-sc-role=dev] > summary .sc-task-view__role-state').textContent,subskill:root.querySelector('[data-sc-role=dev] > summary .sc-task-view__role-subskill').textContent});}
 const elapsedBoundaries=[];for(const elapsed of [0,1,999,1000]){const sample={work_unit:{metrics:{elapsed_ms:elapsed},roles:[]}};window.renderSurveyCorpsTaskView(root,sample);elapsedBoundaries.push(root.querySelector('[data-sc-metric=task-elapsed]').textContent);}
-const result={missingData,missingStateLabels,pendingBodies,focus,lifecycle,boundaries,excludedFallback,invalidStates,emptyView,recovered,initial,sameSnapshot,changedActive,afterReplay,stateBefore,stateAfter,progress,waitingActive,finishedDevActive,flow,defaults,debugTrue,debugString,debugDefault,debugFalse,debugInSnapshot,provided,invalidMetrics,missingMetrics,elapsedBoundaries,payload,removed,roleCases,roleStatuses,roleStatusClasses,globalCases,globalStatuses,globalStatusClasses,unknown,prototypeFallbacks,toggleAdds,toggleRemoves,initialToggleListeners,activeToggleListeners};
+const realNow=Date.now,telemetryNow=Date.UTC(2026,11,8,12);Date.now=()=>telemetryNow;
+const telemetryCases={};
+const legacyTelemetry={view_id:'legacy-telemetry',state:'dev_in_progress',work_unit:{roles:[],git:{repository:'repo',branch:'main'}}};window.renderSurveyCorpsTaskView(root,legacyTelemetry);
+telemetryCases.legacy={hidden:root.querySelector('[data-sc-telemetry]').hidden,branch:root.querySelector('[data-sc-git]').textContent,statusColumn:root.querySelector('[data-sc-field=state]').parentElement===root.querySelector('.sc-task-view__topbar')};
+const samples=(retryCount)=>Array.from({length:10},(_,index)=>({observed_at_ms:telemetryNow-(9-index)*1000,retried:index<retryCount}));
+const telemetrySnapshot={view_id:'telemetry:boundary',state:'dev_in_progress',work_unit:{roles:[],git:{repository:'repo',branch:'main'},telemetry:{context:{input_tokens:50,window_tokens:100,observed_at_ms:telemetryNow-3600000},request_samples:[{observed_at_ms:telemetryNow-3600001,retried:false},{observed_at_ms:telemetryNow+1,retried:true},...samples(3)]}}};
+window.renderSurveyCorpsTaskView(root,telemetrySnapshot);
+const pack=root.querySelector('[data-sc-request-pack]'),icon=root.querySelector('[data-sc-request-icon]'),usage=root.querySelector('[data-sc-context-usage]'),track=root.querySelector('[data-sc-usage-track]');
+telemetryCases.boundary={fill:root.querySelector('[data-sc-usage-fill]').style.width,percent:root.querySelector('[data-sc-usage-percent]').textContent,meterValue:track.getAttribute('aria-valuenow'),state:pack.dataset.state,aria:icon.getAttribute('aria-label'),tooltip:icon.getAttribute('title'),branchBeforeUsage:root.querySelector('[data-sc-git]').compareDocumentPosition(usage)&Node.DOCUMENT_POSITION_FOLLOWING,usageBeforeIcon:usage.compareDocumentPosition(icon)&Node.DOCUMENT_POSITION_FOLLOWING};
+telemetryCases.thresholds={};
+for(const count of [0,3,4,7,8,10]){
+ const sampleSnapshot={view_id:'telemetry:threshold:'+count,state:'dev_in_progress',work_unit:{roles:[],telemetry:{request_samples:samples(count)}}};
+ window.renderSurveyCorpsTaskView(root,sampleSnapshot);
+ telemetryCases.thresholds[count]={state:root.querySelector('[data-sc-request-pack]').dataset.state,label:root.querySelector('[data-sc-request-icon]').getAttribute('aria-label')};
+}
+window.renderSurveyCorpsTaskView(root,telemetrySnapshot);
+Object.defineProperty(navigator,'onLine',{value:false,configurable:true});
+window.dispatchEvent(new Event('offline'));
+telemetryCases.offline={state:pack.dataset.state,aria:icon.getAttribute('aria-label'),x:getComputedStyle(root.querySelector('[data-sc-offline-x]')).display};
+Object.defineProperty(navigator,'onLine',{value:true,configurable:true});
+window.dispatchEvent(new Event('online'));
+telemetryCases.online={state:pack.dataset.state,aria:icon.getAttribute('aria-label'),x:getComputedStyle(root.querySelector('[data-sc-offline-x]')).display};
+const staleSnapshot=structuredClone(telemetrySnapshot);staleSnapshot.work_unit.telemetry.context.observed_at_ms=telemetryNow-3600001;window.renderSurveyCorpsTaskView(root,staleSnapshot);
+telemetryCases.expired={percent:root.querySelector('[data-sc-usage-percent]').textContent,fill:root.querySelector('[data-sc-usage-fill]').style.width,meterRole:root.querySelector('[data-sc-usage-track]').getAttribute('role'),iconState:root.querySelector('[data-sc-request-pack]').dataset.state};
+window.renderSurveyCorpsTaskView(root,{view_id:'telemetry:empty',state:'dev_in_progress',work_unit:{roles:[],telemetry:{}}});
+telemetryCases.empty={context:root.querySelector('[data-sc-usage-percent]').textContent,state:root.querySelector('[data-sc-request-pack]').dataset.state,aria:root.querySelector('[data-sc-request-icon]').getAttribute('aria-label'),tooltip:root.querySelector('[data-sc-request-icon]').getAttribute('title'),red:getComputedStyle(root.querySelector('[data-sc-request-icon]')).color};
+window.renderSurveyCorpsTaskView(root,{view_id:'telemetry:partial',state:'dev_in_progress',work_unit:{roles:[],telemetry:{request_samples:samples(0).slice(0,9)}}});
+telemetryCases.partial={state:pack.dataset.state,aria:icon.getAttribute('aria-label')};
+Date.now=()=>telemetryNow+2000;
+const legacyEventsSnapshot={view_id:'telemetry:legacy-events',state:'dev_in_progress',work_unit:{roles:[],telemetry:{request_events:[{kind:'request_retry',observed_at_ms:telemetryNow+1000}]}}};
+window.renderSurveyCorpsTaskView(root,legacyEventsSnapshot);
+telemetryCases.legacyRetry={state:pack.dataset.state,aria:icon.getAttribute('aria-label')};
+legacyEventsSnapshot.work_unit.telemetry.request_events.push({kind:'final_disconnect',observed_at_ms:telemetryNow+1000});
+legacyEventsSnapshot.work_unit.telemetry.request_events.push({kind:'final_disconnect',observed_at_ms:telemetryNow+3000});
+window.renderSurveyCorpsTaskView(root,legacyEventsSnapshot);
+telemetryCases.legacyDisconnect={state:pack.dataset.state,aria:icon.getAttribute('aria-label')};
+const confirmedSnapshot={view_id:'telemetry:confirmed',state:'dev_in_progress',work_unit:{roles:[],telemetry:{request_samples:samples(3).map(sample=>({...sample,observed_at_ms:sample.observed_at_ms-1000})),final_disconnect_at_ms:telemetryNow+1000}}};window.renderSurveyCorpsTaskView(root,confirmedSnapshot);
+telemetryCases.confirmed={state:root.querySelector('[data-sc-request-pack]').dataset.state,label:root.querySelector('[data-sc-request-icon]').getAttribute('aria-label'),x:getComputedStyle(root.querySelector('[data-sc-offline-x]')).display,color:getComputedStyle(root.querySelector('[data-sc-request-icon]')).color};
+window.dispatchEvent(new Event('online'));
+telemetryCases.confirmedAfterOnline={state:pack.dataset.state,aria:icon.getAttribute('aria-label')};
+confirmedSnapshot.work_unit.telemetry.request_samples.push({observed_at_ms:telemetryNow+2000,retried:false});
+window.renderSurveyCorpsTaskView(root,confirmedSnapshot);
+telemetryCases.recovered={state:pack.dataset.state,aria:icon.getAttribute('aria-label')};
+Date.now=realNow;
+const result={missingData,missingStateLabels,pendingBodies,focus,lifecycle,boundaries,excludedFallback,invalidStates,emptyView,recovered,initial,sameSnapshot,changedActive,afterReplay,stateBefore,stateAfter,progress,waitingActive,finishedDevActive,flow,defaults,debugTrue,debugString,debugDefault,debugFalse,debugInSnapshot,provided,invalidMetrics,missingMetrics,elapsedBoundaries,telemetryCases,payload,removed,roleCases,roleStatuses,roleStatusClasses,globalCases,globalStatuses,globalStatusClasses,unknown,prototypeFallbacks,toggleAdds,toggleRemoves,initialToggleListeners,activeToggleListeners};
 document.body.dataset.scTestResult=JSON.stringify({...result,conclusionCases});
 </script></body></html>`;
 
@@ -197,6 +242,7 @@ const roleLineCases = [
 ];
 
 const visualHarness = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main id="root">${template}</main><script>
+window.onerror=(message,source,line,column,error)=>parent.postMessage({scVisualError:String(message)+" at "+line+":"+column+" "+error?.stack},'*');
 Object.defineProperty(navigator,'languages',{value:['zh-CN'],configurable:true});
 const root=document.getElementById('root'),snapshot=${JSON.stringify(snapshot)};
 snapshot.role_details.cr.status='passed';
@@ -299,7 +345,7 @@ snapshot.state='ready_for_qa';snapshot.role_details.qa={status:'running'};window
 const connectors=[...root.querySelectorAll('.sc-task-view__connector')].map(node=>{const stem=getComputedStyle(node,'::before'),head=getComputedStyle(node,'::after');return {width:node.offsetWidth,height:node.offsetHeight,stemWidth:stem.width,stemHeight:stem.height,headTransform:head.transform,left:head.borderLeftWidth,right:head.borderRightWidth,top:head.borderTopWidth,bottom:head.borderBottomWidth,topColor:head.borderTopColor,leftColor:head.borderLeftColor,rightColor:head.borderRightColor,color:getComputedStyle(node).color,hidden:node.getAttribute('aria-hidden'),next:node.nextElementSibling.dataset.scRole,animation:getComputedStyle(node).animationName};});
 const reduced=matchMedia('(prefers-reduced-motion:reduce)').matches,view=root.querySelector('.sc-task-view'),active=root.querySelector('details.is-active');
 const topbar=root.querySelector('.sc-task-view__topbar'),git=root.querySelector('[data-sc-git]'),status=root.querySelector('[data-sc-field=state]'),topbarRect=topbar.getBoundingClientRect(),gitRect=git.getBoundingClientRect(),statusRect=status.getBoundingClientRect();
-const statusLayout={sameParent:git.parentElement===topbar&&status.parentElement===topbar,topOffset:Math.abs(statusRect.top-topbarRect.top),rightOffset:Math.abs(statusRect.right-topbarRect.right),gitVisible:!git.hidden,gitLeftOffset:Math.abs(gitRect.left-topbarRect.left),gitTopOffset:Math.abs(gitRect.top-statusRect.top),nonOverlapping:gitRect.right<=statusRect.left,height:statusRect.height,fontSize:getComputedStyle(status).fontSize,lineHeight:getComputedStyle(status).lineHeight,eyebrowCount:root.querySelectorAll('.sc-task-view__root > .sc-task-view__muted').length,titleCount:root.querySelectorAll('h2').length};
+const statusLayout={sameParent:git.parentElement.parentElement===topbar&&status.parentElement===topbar,topOffset:Math.abs(statusRect.top-topbarRect.top),rightOffset:Math.abs(statusRect.right-topbarRect.right),gitVisible:!git.hidden,gitLeftOffset:Math.abs(gitRect.left-topbarRect.left),gitTopOffset:Math.abs(gitRect.top-statusRect.top),nonOverlapping:gitRect.right<=statusRect.left,height:statusRect.height,fontSize:getComputedStyle(status).fontSize,lineHeight:getComputedStyle(status).lineHeight,eyebrowCount:root.querySelectorAll('.sc-task-view__root > .sc-task-view__muted').length,titleCount:root.querySelectorAll('h2').length};
 document.body.append(lineRoot);const emojiTiming=[];
 for(const status of ['pending','passed','blocked','needs_user_confirm','running'])for(const role of ['req','dev','cr','qa']){
   const roles=['req','dev','cr','qa'],details=Object.fromEntries(roles.map(name=>[name,{status:name===role?status:name==='cr'&&role==='qa'&&status==='running'?'passed':'pending'}]));window.renderSurveyCorpsTaskView(lineRoot,{view_id:'emoji:timing',state:status==='blocked'?'blocked':status==='needs_user_confirm'?'needs_user_confirm':'dev_in_progress',work_unit:{roles},role_details:details});const emoji=lineRoot.querySelector('[data-sc-role='+role+'] .sc-task-view__role-emoji');emojiTiming.push({role,status,layers:['','::before','::after'].map(pseudo=>{const style=getComputedStyle(emoji,pseudo||null);return {name:style.animationName,duration:style.animationDuration,delay:style.animationDelay};})});
@@ -412,26 +458,42 @@ const localeLayout={
   fits:gitBox.right<=statusBox.left+1&&statusBox.right<=localeBar.right+1&&localeStatus.scrollWidth<=localeStatus.clientWidth+1
 };
 localeRoot.remove();
-const idle=root.querySelector('[data-sc-role=req]');const result={localeResults,localeLayout,terminalHandoffs,handoffFreshness,clickSelection,plainStatuses,projectFiles,projectUpdates,connectorFiles,absoluteFiles,emojiTiming,fileActivity,fileFrames,roleLines,listHeights,pulseFrames,pulseStatics,lineInteraction,lineSummary,summaryRemoval,partitions,dynamicLanes,summaryTypography,roleTones,globalTones,roleColors,globalColors,activeRoleMotion,connectors,statusLayout,reduced,viewAnimation:getComputedStyle(view).animationName,activeAnimation:getComputedStyle(active,'::before').animationName,idleAnimation:getComputedStyle(idle,'::before').animationName,replay:active.classList.contains('is-manual-replay'),viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth};parent.postMessage({scVisualResult:result},'*');
+const telemetryLayout=(()=>{
+  const fixture=root.cloneNode(true);
+  fixture.removeAttribute('id');
+  document.body.append(fixture);
+  const input={view_id:'layout:telemetry',state:'dev_in_progress',work_unit:{roles:[],git:{repository:'repo',branch:'codex/'+('branch-segment-'.repeat(12))},telemetry:{context:{input_tokens:50,window_tokens:100,observed_at_ms:Date.now()}}}};
+  window.renderSurveyCorpsTaskView(fixture,input);
+  const section=fixture.querySelector('.sc-task-view');
+  const box=selector=>section.querySelector(selector).getBoundingClientRect();
+  const branch=section.querySelector('[data-sc-git]');
+  const usage=section.querySelector('[data-sc-context-usage]');
+  const headerLeft=box('.sc-task-view__header-left'),topbar=box('.sc-task-view__topbar'),status=box('[data-sc-field=state]'),wifi=box('[data-sc-request-icon]');
+  const observed={fits:section.scrollWidth<=section.clientWidth,viewportFits:section.getBoundingClientRect().right<=innerWidth,columnsSeparate:headerLeft.right<=status.left+1,statusAtRight:Math.abs(status.right-topbar.right)<2,usageBeforeWifi:usage.getBoundingClientRect().right<=wifi.left+1,branchBeforeUsage:!!(branch.compareDocumentPosition(usage)&Node.DOCUMENT_POSITION_FOLLOWING),viewport:innerWidth};
+  fixture.remove();
+  return observed;
+})();
+const idle=root.querySelector('[data-sc-role=req]');const result={localeResults,localeLayout,telemetryLayout,terminalHandoffs,handoffFreshness,clickSelection,plainStatuses,projectFiles,projectUpdates,connectorFiles,absoluteFiles,emojiTiming,fileActivity,fileFrames,roleLines,listHeights,pulseFrames,pulseStatics,lineInteraction,lineSummary,summaryRemoval,partitions,dynamicLanes,summaryTypography,roleTones,globalTones,roleColors,globalColors,activeRoleMotion,connectors,statusLayout,reduced,viewAnimation:getComputedStyle(view).animationName,activeAnimation:getComputedStyle(active,'::before').animationName,idleAnimation:getComputedStyle(idle,'::before').animationName,replay:active.classList.contains('is-manual-replay'),viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth};parent.postMessage({scVisualResult:result},'*');
 </script></body></html>`;
 
 function readChromeResult(pagePath, profilePath, width, reduced = false) {
   const args = ["--headless=new", "--disable-gpu", "--no-sandbox", `--user-data-dir=${profilePath}`, `--window-size=${Math.max(width,600)},900`, "--virtual-time-budget=2000", "--dump-dom"];
   if (reduced) args.push("--force-prefers-reduced-motion");
   args.push(new URL(`file:///${pagePath.replaceAll("\\", "/")}`).href);
-  const run = spawnSync(chrome, args, { encoding: "utf8", timeout: 30000 });
-  assert.equal(run.status, 0, run.stderr || "Chrome visual-state test failed");
+  const run = spawnSync(browser, args, { encoding: "utf8", timeout: 30000 });
+  assert.equal(run.status, 0, run.stderr || "Browser visual-state test failed");
   const encoded = run.stdout.match(/data-sc-test-result="([^"]+)"/)?.[1];
-  assert.ok(encoded, "Chrome did not emit the visual-state result");
+  const visualError=run.stdout.match(/data-sc-visual-error="([^"]+)"/)?.[1];
+  assert.ok(encoded, "Browser did not emit the visual-state result"+(visualError?": "+visualError:""));
   return JSON.parse(encoded.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"));
 }
 
 try {
   fs.writeFileSync(page, harness, "utf8");
-  const run = spawnSync(chrome, ["--headless=new", "--disable-gpu", "--no-sandbox", `--user-data-dir=${profile}`, "--window-size=360,900", "--dump-dom", new URL(`file:///${page.replaceAll("\\", "/")}`).href], { encoding: "utf8", timeout: 30000 });
-  assert.equal(run.status, 0, run.stderr || "Chrome behavior test failed");
+  const run = spawnSync(browser, ["--headless=new", "--disable-gpu", "--no-sandbox", `--user-data-dir=${profile}`, "--window-size=360,900", "--dump-dom", new URL(`file:///${page.replaceAll("\\", "/")}`).href], { encoding: "utf8", timeout: 30000 });
+  assert.equal(run.status, 0, run.stderr || "Browser behavior test failed");
   const encoded = run.stdout.match(/data-sc-test-result="([^"]+)"/)?.[1];
-  assert.ok(encoded, "Chrome did not emit the SC behavior result");
+  assert.ok(encoded, "Browser did not emit the SC behavior result");
   const result = JSON.parse(encoded.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"));
   for(const [scenario,preserved] of Object.entries(result.focus)) assert.equal(preserved,true,scenario+' must retain valid same-task focus without stealing focus for removed, hidden or unrelated controls');
   for(const [state,observed] of Object.entries(result.lifecycle.stops)) {
@@ -464,6 +526,25 @@ try {
   assert.equal(result.provided.taskType, "界面调整");
   assert.equal(result.provided.selected, "DEV → QA", "selection must come from the orchestrator rather than all cards");
   assert.deepEqual(result.provided.metrics,{taskElapsed:"1天 01小时 01分 01秒",devElapsed:"1分 05秒",tokenNodes:0,tokenText:false,roleMetricCount:1},"elapsed time must retain units while legacy token data stays absent from the UI");
+  assert.deepEqual(result.telemetryCases.legacy,{hidden:true,branch:"repo · main",statusColumn:true},"legacy snapshots must retain their header and hide optional telemetry");
+const wifiLabel=(count,level)=>"过去 60 分钟内最近 10 次已结束请求中，"+count+" 次发生重试（"+level+"）";
+  const resultByRetry={0:["green","低"],3:["green","低"],4:["yellow","中"],7:["yellow","中"],8:["red","高"],10:["red","高"]};
+  for (const [count,[state,level]] of Object.entries(resultByRetry)){
+    assert.deepEqual(result.telemetryCases.thresholds[count],{state,label:wifiLabel(count,level)});
+  }
+  assert.deepEqual(result.telemetryCases.boundary,{fill:"50%",percent:"50%",meterValue:"50",state:"green",aria:wifiLabel(3,"低"),tooltip:wifiLabel(3,"低"),branchBeforeUsage:4,usageBeforeIcon:4});
+  assert.deepEqual(result.telemetryCases.offline,{state:"offline",aria:"当前设备离线",x:"inline"});
+  assert.deepEqual(result.telemetryCases.online,{state:"green",aria:wifiLabel(3,"低"),x:"none"});
+  assert.deepEqual(result.telemetryCases.expired,{percent:"暂无数据",fill:"0px",meterRole:null,iconState:"green"});
+  const unknownLabel="过去 60 分钟内已观测 0/10 次完整请求，样本不足";
+  assert.deepEqual(result.telemetryCases.empty,{context:"暂无数据",state:"unknown",aria:unknownLabel,tooltip:unknownLabel,red:"rgb(155, 168, 184)"});
+  assert.deepEqual(result.telemetryCases.partial,{state:"unknown",aria:"过去 60 分钟内已观测 9/10 次完整请求，样本不足"});
+  assert.deepEqual(result.telemetryCases.legacyRetry,{state:"unknown",aria:unknownLabel});
+  assert.deepEqual(result.telemetryCases.legacyDisconnect,{state:"offline",aria:"已确认连接断开"});
+  assert.deepEqual(result.telemetryCases.confirmed,{state:"offline",label:"已确认连接断开",x:"inline",color:"rgb(155, 168, 184)"});
+  assert.deepEqual(result.telemetryCases.confirmedAfterOnline,{state:"offline",aria:"已确认连接断开"});
+  assert.deepEqual(result.telemetryCases.recovered,{state:"green",aria:wifiLabel(2,"低")});
+
   assert.deepEqual(result.invalidMetrics,["",""],"negative and fractional elapsed time must remain blank");
   assert.deepEqual(result.missingMetrics,["",""],"legacy snapshots without elapsed time must remain blank");
   const missingDataExpected={zero:["0"],false:["false"],literal:["未提供"],malicious:[result.payload],absent:[],undefined:[],null:[],"empty-string":[],"empty-array":[],mixed:["0","false","未提供",result.payload]};
@@ -532,9 +613,10 @@ try {
   for(const mode of [{width:320,reduced:false},{width:960,reduced:false},{width:320,reduced:true}]) {
     const srcdoc=visualHarness.replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;").replaceAll(">","&gt;");
     // A fixed iframe viewport avoids Chrome's desktop-window minimum width.
-    const wrapper=`<!doctype html><html><body><script>window.addEventListener('message',event=>{if(event.source===document.querySelector('iframe').contentWindow&&event.data.scVisualResult)document.body.dataset.scTestResult=JSON.stringify(event.data.scVisualResult)});</script><iframe style="border:0;width:${mode.width}px;height:900px" srcdoc="${srcdoc}"></iframe></body></html>`;
+    const wrapper=`<!doctype html><html><body><script>window.addEventListener('message',event=>{if(event.source===document.querySelector('iframe').contentWindow){if(event.data.scVisualResult)document.body.dataset.scTestResult=JSON.stringify(event.data.scVisualResult);if(event.data.scVisualError)document.body.dataset.scVisualError=event.data.scVisualError}});</script><iframe style="border:0;width:${mode.width}px;height:900px" srcdoc="${srcdoc}"></iframe></body></html>`;
     fs.writeFileSync(page,wrapper,"utf8");
     const observed=readChromeResult(page,path.join(temp,`visual-${mode.width}-${mode.reduced}`),mode.width,mode.reduced);
+    assert.deepEqual(observed.telemetryLayout,{fits:true,viewportFits:true,columnsSeparate:true,statusAtRight:true,usageBeforeWifi:true,branchBeforeUsage:true,viewport:mode.width},"topbar telemetry follows Git without displacing the right-aligned status or overflowing the viewport");
     assert.equal(observed.viewport,mode.width,"responsive cases must run at the exact requested iframe viewport");
     assert.deepEqual(observed.localeResults.map(({scenario,english,chinese})=>[scenario,english,chinese]),[
       ["systemChineseWebviewEnglish",false,true],["systemEnglishWebviewChinese",true,false],["missingSystem",false,true],
@@ -675,7 +757,7 @@ try {
     assert.equal(observed.idleAnimation,"none","idle role borders must remain static");
     assert.ok(observed.scrollWidth<=observed.viewport,"role states and arrow connectors must not cause horizontal overflow");
   }
-  console.log("SC task view Chrome behavior regression passed.");
+  console.log("SC task view browser behavior regression passed.");
 } finally {
   console.log('Browser evidence retained: '+temp);
 }

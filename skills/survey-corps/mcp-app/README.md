@@ -8,7 +8,15 @@
 
 角色严格串行，同时最多一个 `running`，不得跳过显式未完成的前序角色；缺失历史状态仍兼容。QA 常规运行须等选中的 CR 为 `passed`；仅 SC 协议中的独立测试资产限定返修可在 CR 为 `blocked` 时进行，修复后仍须复审再正式测试。服务端先校验含 `work_unit` 快照的状态与角色一致性，再按同一 `view_id` 校验合法阶段跳转；矛盾更新会在缓存和计时前拒绝，并保留上一份有效快照。首次快照建立基线，服务重启后重新建立基线；首次暂停/补材料须声明 `resume_state`。业务写入的暂停、等待、阻断和结束态不得残留 `running`，角色与整体状态须一并更新。直接渲染旧非法快照时不高亮、自动展开或播放交接动效，计时器也不启动活动时段，角色原始状态保持不变。`roles` 的数组和单角色标量按同一规则规范化校验。
 
-任务和角色耗时由服务端在当前会话内自动统计：所选角色自身状态为 `running` 时累计，不根据任务总状态推断角色运行；等待用户、暂停、全局 blocked 或结束时停止，任务总值按活动时段并集计算，不叠加并行角色。状态变化或空参数恢复视图时结算，页面不轮询；任务耗时仅在任务结束后展示，角色耗时仅在 `passed` 后展示，角色其余四种状态均隐藏角色耗时；任务进行中、暂停、等待和阻断时隐藏任务耗时。未上报的任务暂停/结束无法自动识别。包含 object `work_unit` 的快照才创建或启动计时；旧纯 `{view_id,state}` 视图保持原样；已绑定任务仅允许纯暂停/等待控制，推进或结束必须发送完整快照。首次可以提供有效的 `metrics.elapsed_ms` 作为历史基线，后续回传不会重复累计。计时记录按 `view_id` 隔离，内存最多保存 128 个任务，满后明确拒绝新 ID；服务重启不会保留历史时段。Token 用量不再采集或展示，旧 `total_tokens` 仅兼容透传。
+任务和角色耗时由服务端在当前会话内自动统计：所选角色自身状态为 `running` 时累计，不根据任务总状态推断角色运行；等待用户、暂停、全局 blocked 或结束时停止，任务总值按活动时段并集计算，不叠加并行角色。状态变化或空参数恢复视图时结算，页面不轮询；任务耗时仅在任务结束后展示，角色耗时仅在 `passed` 后展示，角色其余四种状态均隐藏角色耗时；任务进行中、暂停、等待和阻断时隐藏任务耗时。未上报的任务暂停/结束无法自动识别。包含 object `work_unit` 的快照才创建或启动计时；旧纯 `{view_id,state}` 视图保持原样；已绑定任务仅允许纯暂停/等待控制，推进或结束必须发送完整快照。首次可以提供有效的 `metrics.elapsed_ms` 作为历史基线，后续回传不会重复累计。计时记录按 `view_id` 隔离，内存最多保存 128 个任务，满后明确拒绝新 ID；服务重启不会保留历史时段。旧累计 `total_tokens` 仅兼容透传。
+
+## 上下文用量与请求重试
+
+可选的 `work_unit.telemetry` 在顶栏 Git 分支右侧显示上下文比例长条和 Wi‑Fi 图标；总状态仍靠右，窄屏允许左侧内容自然换行。缺少 `telemetry` 的旧快照不增加任何界面内容。上下文用量仅接受同一主会话的最新 `input_tokens / window_tokens` 观测；最近 60 分钟内（含恰好 60 分钟前和当前时刻）的样本才显示比例，过期、未来或无效样本显示「暂无数据」。长条及百分比不保留过期值。
+
+Wi‑Fi 图标按最近 60 分钟内最近 10 次已结束的本会话请求判色。发生过重试的请求为 0–3 次时显示绿、4–7 次时显示黄、8–10 次时显示红。一个请求重试多次仍计一次。少于 10 个样本显示灰色，悬停提示样本数。设备处于离线状态或有晚于最近一次请求完成的已确认连接断开时，图标显示灰色带叉。浏览器恢复在线后取消设备离线提示，随后的请求完成可以确认会话连接恢复。旧快照的 `request_events` 继续兼容，其中已确认断连可以显示灰色带叉，旧重试事件无法提供完整请求样本。
+
+采集器随快照更新，按 `CODEX_THREAD_ID` 绑定主会话。它在本机日志中按 turn UUID 关联模型请求完成标记与重试事件，每个完成标记生成一个 `{observed_at_ms, retried}` 样本。快照只接收 UTC 毫秒时间和布尔值，原始 ID 和日志正文留在本机。主会话请求重试可受客户端、网络或服务端影响，图标只描述采样结果。MCP 服务和页面不读会话记录，采集器不发起网络探测。
 
 ## Git 信息与角色表情
 
@@ -49,6 +57,7 @@ pnpm --dir .\skills\survey-corps\mcp-app install --frozen-lockfile
 pnpm --dir .\skills\survey-corps\mcp-app check:snapshot-validator
 node .\skills\survey-corps\mcp-app\test-snapshot-schema.js
 node .\skills\survey-corps\mcp-app\test-server.js
+node .\skills\survey-corps\mcp-app\test-collect-telemetry.js
 node .\skills\survey-corps\mcp-app\test-elapsed-tracker.js
 node .\skills\survey-corps\mcp-app\test-elapsed-integration.js
 node .\skills\survey-corps\mcp-app\test-cr-contract.js

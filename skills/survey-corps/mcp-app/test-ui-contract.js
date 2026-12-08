@@ -11,7 +11,7 @@ const isSourceTree = fs.existsSync(path.join(repositoryRoot, ".agents", "plugins
 assert.ok(!isSourceTree || fs.existsSync(skillPath), "repository Skill is missing from the source tree");
 const skill = isSourceTree ? fs.readFileSync(skillPath, "utf8") : null;
 const script = appTemplate.match(/<script>([\s\S]*?)<\/script>/)[1];
-const context = { window: {} };
+const context = { window: { addEventListener() {}, removeEventListener() {} } };
 vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.statusContract={resolveLocale,copyByLocale,stateText,stateClass,renderGitInfo,resolveActiveRole,renderWorkflowMotion,renderRootMetadata,taskSummaryNode,roleEmoji,filePath,observeFileActivity,handoffFiles,displayFilePath,setFileSlot};})();"), context, { timeout: 1000 });
 const { resolveLocale, copyByLocale, stateText, stateClass, renderGitInfo, resolveActiveRole, renderWorkflowMotion, renderRootMetadata, taskSummaryNode, roleEmoji, filePath, observeFileActivity, handoffFiles, displayFilePath, setFileSlot } = context.window.statusContract;
 const zh = copyByLocale["zh-CN"];
@@ -95,7 +95,7 @@ for (const dirty of [true, false]) {
 }
 renderGitInfo(gitRoot, { git: { repository: "kyojin" } });
 assert.equal(gitNode.textContent, "kyojin");
-assert.match(appTemplate, /<header[^>]*>\s*<div class="sc-task-view__topbar">\s*<p[^>]*\bdata-sc-git\b[^>]*\bhidden\b[^>]*>[\s\S]*?data-sc-field="state"/, "Git and global state must share the first header row in that order");
+assert.match(appTemplate, /<header[^>]*>\s*<div class="sc-task-view__topbar">\s*<div class="sc-task-view__header-left">\s*<p[^>]*\bdata-sc-git\b[^>]*\bhidden\b[^>]*>[\s\S]*?data-sc-telemetry[\s\S]*?data-sc-field="state"/, "Git, optional telemetry and global state must share the first header row in that order");
 assert.match(appTemplate, /\.sc-task-view\.is-running details\.is-active \.sc-task-view__role-emoji \{ animation:sc-fire-flicker var\(--emoji-period\)/, "only the resolved active role of an unfinished task may animate its fire");
 assert.match(appTemplate, /@keyframes sc-fire-flicker \{[^\r\n]*scale\(\.96,1\.04\)[^\r\n]*scale\(1\.04,\.96\)/, "running fire must visibly deform through each shared period");
 for (const [pseudo,motion] of [["before","sc-flame-tongue"],["after","sc-fire-sparks"]]) assert.match(appTemplate, new RegExp('is-running details\\.is-active \\.sc-task-view__role-emoji::'+pseudo+' \\{[^}]*position:absolute;[^}]*pointer-events:none;[^}]*animation:'+motion+' var\\(--emoji-period\\)'), "fire tongue and sparks must share the existing activity gate and period");
@@ -220,11 +220,17 @@ assert.match(appTemplate, /replaceChildren\(\.\.\.\(root\.__scSummaryInPreview\?
 assert.match(appTemplate, /finishedStatuses\.has\(normalizedStatus\(state\)\)\|\|asObject\(work\)\.execution_finished===true/, "explicit execution completion must expose a conclusion for any workflow result");
 assert.match(appTemplate, /const result=data\.result\|\|root\.__scConclusionFallback\|\|""/, "missing summaries must display a status conclusion when the execution has ended");
 assert.match(appTemplate, /if \(root\.__scSummaryInPreview\) return null;/, "ended execution summaries must take priority over role previews");
-assert.doesNotMatch(appTemplate, /任务上下文|data-sc-context|sc-task-view__context/, "the task context panel must be removed from the view");
+assert.doesNotMatch(appTemplate, /任务上下文|data-sc-context-panel|sc-task-view__context-panel/, "the task context panel must be removed from the view");
 assert.doesNotMatch(appTemplate, /SC TASK FLOW|<h2\b/, "the redundant visual task-flow title must not render");
 assert.match(appTemplate, /<dl class="sc-task-view__metadata">[\s\S]*?<dt data-sc-copy="taskType"><\/dt><dd data-sc-field="task_type">[\s\S]*?<dt data-sc-copy="roles"><\/dt><dd data-sc-selected-roles>[\s\S]*?<dt data-sc-copy="roleReason"><\/dt><dd data-sc-field="role_selection_reason">/, "required task metadata must remain in the stable label-value list");
 assert.match(appTemplate, /data-sc-metric="task-elapsed"/, "task metadata must expose measured elapsed time");
 assert.doesNotMatch(appTemplate, /task-tokens|total_tokens|Token|formatTokens/, "task and role cards must not render or format token usage");
+assert.match(appTemplate,/data-sc-git[\s\S]*?data-sc-telemetry[\s\S]*?data-sc-request-icon[\s\S]*?data-sc-field="state"/,"branch metadata precedes optional usage and Wi-Fi indicators while status remains in the top bar");
+assert.match(appTemplate,/const TELEMETRY_WINDOW_MS=3600000/,"context freshness and event counts use a fixed 60-minute window");
+assert.match(appTemplate, /request_samples[\s\S]*?final_disconnect_at_ms/, "read complete request samples and explicit disconnect evidence");
+assert.match(appTemplate,/data-state="unknown"/,"no event records must retain the neutral network state");
+assert.match(appTemplate, /过去 60 分钟内已观测.*样本不足/, "disclose observation window and incomplete samples");
+assert.doesNotMatch(appTemplate,/sc-task-view__request-(?:track|mark)|relay-line|usage-ring/,"the header must not add a second event chart or context ring");
 assert.match(appTemplate, /function formatElapsed\(value,\[[^\]]+\]\)/, "elapsed time must use a deterministic formatter with localized units");
 assert.match(appTemplate, /const validMetric=value=>Number\.isSafeInteger\(value\)&&value>=0/, "metrics must reject missing, fractional and negative values");
 assert.match(appTemplate, /elapsed\.className="sc-task-view__role-elapsed"/, "completed role elapsed must render inside its role card");

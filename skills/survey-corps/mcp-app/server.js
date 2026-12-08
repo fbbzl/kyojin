@@ -82,6 +82,8 @@ function validateSnapshot(snapshot) {
     }
     return field + " " + error.message;
   }
+  const context = snapshot.work_unit?.telemetry?.context;
+  if (context && context.input_tokens > context.window_tokens) return "snapshot context input_tokens exceeds window_tokens";
   if (Buffer.byteLength(JSON.stringify(snapshot), "utf8") > MAX_SNAPSHOT_BYTES) return "snapshot exceeds 200 KiB";
   return null;
 }
