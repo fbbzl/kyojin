@@ -14,11 +14,11 @@
     .sc-task-view__header { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:8px 12px; padding-bottom:14px; border-bottom:2px solid var(--line); }
     .sc-task-view__topbar { display:grid; grid-column:1/-1; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:12px; }
     .sc-task-view__telemetry { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; color:var(--muted); font-size:11px; }
-    .sc-task-view__context-pack { display:flex; align-items:center; gap:5px; min-width:0; }
+    .sc-task-view__context-pack { display:flex; align-items:center; gap:5px; min-width:0; min-height:calc(1lh + 4px); }
     .sc-task-view__request-pack { display:flex; flex:none; }
     .sc-task-view__usage-track { display:block; flex:0 1 clamp(56px,14vw,112px); width:clamp(56px,14vw,112px); min-width:0; height:5px; overflow:hidden; border-radius:3px; background:var(--line); }
     .sc-task-view__usage-fill { display:block; width:0; height:100%; border-radius:inherit; background:var(--active); }
-    .sc-task-view__usage-percent { color:var(--text); font-weight:600; white-space:nowrap; }
+    .sc-task-view__usage-empty { color:var(--text); font-weight:600; white-space:nowrap; }
     .sc-task-view__request-icon { flex:none; width:17px; height:17px; color:var(--muted); }
     .sc-task-view__request-pack[data-state="green"] .sc-task-view__request-icon { color:#71b68a; }
     .sc-task-view__request-pack[data-state="yellow"] .sc-task-view__request-icon { color:#c5a65c; }
@@ -214,7 +214,7 @@
         <div class="sc-task-view__telemetry" data-sc-telemetry hidden>
           <span class="sc-task-view__context-pack" data-sc-context-usage>
             <span class="sc-task-view__usage-track" data-sc-usage-track aria-hidden="true"><span class="sc-task-view__usage-fill" data-sc-usage-fill></span></span>
-            <strong class="sc-task-view__usage-percent" data-sc-usage-percent></strong>
+            <strong class="sc-task-view__usage-empty" data-sc-usage-empty hidden></strong>
           </span>
           <span class="sc-task-view__request-pack" data-sc-request-pack data-state="unknown">
             <svg class="sc-task-view__request-icon" data-sc-request-icon viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" role="img"><title data-sc-request-title></title><path d="M2 7.5a12 12 0 0 1 16 0M5 10.5a7.5 7.5 0 0 1 10 0M8 13.5a3 3 0 0 1 4 0M10 16.5h.01"/><path data-sc-offline-x d="m5 5 10 10M15 5 5 15" stroke-width="2.4"/></svg>
@@ -405,17 +405,19 @@
       window.addEventListener("offline",refreshRequestStatuses);
       function renderContextUsage(node,context,locale,copy,now) {
         const {input_tokens:input,window_tokens:window,observed_at_ms:observed}=asObject(context);
-        const track=node.querySelector("[data-sc-usage-track]"),fill=node.querySelector("[data-sc-usage-fill]"),percent=node.querySelector("[data-sc-usage-percent]");
+        const track=node.querySelector("[data-sc-usage-track]"),fill=node.querySelector("[data-sc-usage-fill]"),empty=node.querySelector("[data-sc-usage-empty]");
         if (!isFreshObservation(observed,now)||!validMetric(input)||!validMetric(window)||!window||input>window) {
           fill.style.width="0";
           track.setAttribute("aria-hidden","true");
           track.removeAttribute("role");
           track.removeAttribute("aria-valuenow");
+          track.removeAttribute("aria-valuetext");
           track.removeAttribute("aria-valuemin");
           track.removeAttribute("aria-valuemax");
           track.removeAttribute("aria-label");
           node.removeAttribute("title");
-          percent.textContent=copy.telemetryEmpty;
+          empty.textContent=copy.telemetryEmpty;
+          empty.hidden=false;
           return;
         }
         const ratio=input/window,number=new Intl.NumberFormat(locale);
@@ -427,9 +429,10 @@
         track.setAttribute("aria-valuemin","0");
         track.setAttribute("aria-valuemax","100");
         track.setAttribute("aria-valuenow",`${ratio*100}`);
+        track.setAttribute("aria-valuetext",shown);
         track.setAttribute("aria-label",detail);
-        node.title=detail;
-        percent.textContent=shown;
+        node.title=`${detail} (${shown})`;
+        empty.hidden=true;
       }
       function renderRequestStatus(pack,telemetry,copy,now) {
         const samples=Array.isArray(telemetry?.request_samples)?telemetry.request_samples.filter(sample=>

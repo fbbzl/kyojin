@@ -166,10 +166,10 @@ const telemetryCases={};
 const legacyTelemetry={view_id:'legacy-telemetry',state:'dev_in_progress',work_unit:{roles:[],git:{repository:'repo',branch:'main'}}};window.renderSurveyCorpsTaskView(root,legacyTelemetry);
 telemetryCases.legacy={hidden:root.querySelector('[data-sc-telemetry]').hidden,branch:root.querySelector('[data-sc-git]').textContent,statusColumn:root.querySelector('[data-sc-field=state]').parentElement===root.querySelector('.sc-task-view__topbar')};
 const samples=(retryCount)=>Array.from({length:10},(_,index)=>({observed_at_ms:telemetryNow-(9-index)*1000,retried:index<retryCount}));
-const telemetrySnapshot={view_id:'telemetry:boundary',state:'dev_in_progress',work_unit:{roles:[],git:{repository:'repo',branch:'main'},telemetry:{context:{input_tokens:50,window_tokens:100,observed_at_ms:telemetryNow-3600000},request_samples:[{observed_at_ms:telemetryNow-3600001,retried:false},{observed_at_ms:telemetryNow+1,retried:true},...samples(3)]}}};
+const telemetrySnapshot={view_id:'telemetry:boundary',state:'dev_in_progress',work_unit:{roles:[],git:{repository:'repo',branch:'main'},telemetry:{context:{input_tokens:51,window_tokens:200,observed_at_ms:telemetryNow-3600000},request_samples:[{observed_at_ms:telemetryNow-3600001,retried:false},{observed_at_ms:telemetryNow+1,retried:true},...samples(3)]}}};
 window.renderSurveyCorpsTaskView(root,telemetrySnapshot);
 const pack=root.querySelector('[data-sc-request-pack]'),icon=root.querySelector('[data-sc-request-icon]'),usage=root.querySelector('[data-sc-context-usage]'),track=root.querySelector('[data-sc-usage-track]');
-telemetryCases.boundary={fill:root.querySelector('[data-sc-usage-fill]').style.width,percent:root.querySelector('[data-sc-usage-percent]').textContent,meterValue:track.getAttribute('aria-valuenow'),state:pack.dataset.state,aria:icon.getAttribute('aria-label'),tooltip:icon.getAttribute('title'),branchBeforeUsage:root.querySelector('[data-sc-git]').compareDocumentPosition(usage)&Node.DOCUMENT_POSITION_FOLLOWING,usageBeforeIcon:usage.compareDocumentPosition(icon)&Node.DOCUMENT_POSITION_FOLLOWING};
+telemetryCases.boundary={fill:root.querySelector('[data-sc-usage-fill]').style.width,visibleText:usage.innerText.trim(),usageTooltip:usage.title,meterValue:track.getAttribute('aria-valuenow'),meterText:track.getAttribute('aria-valuetext'),state:pack.dataset.state,aria:icon.getAttribute('aria-label'),tooltip:icon.getAttribute('title'),branchBeforeUsage:root.querySelector('[data-sc-git]').compareDocumentPosition(usage)&Node.DOCUMENT_POSITION_FOLLOWING,usageBeforeIcon:usage.compareDocumentPosition(icon)&Node.DOCUMENT_POSITION_FOLLOWING};
 telemetryCases.thresholds={};
 for(const count of [0,3,4,7,8,10]){
  const sampleSnapshot={view_id:'telemetry:threshold:'+count,state:'dev_in_progress',work_unit:{roles:[],telemetry:{request_samples:samples(count)}}};
@@ -184,9 +184,9 @@ Object.defineProperty(navigator,'onLine',{value:true,configurable:true});
 window.dispatchEvent(new Event('online'));
 telemetryCases.online={state:pack.dataset.state,aria:icon.getAttribute('aria-label'),x:getComputedStyle(root.querySelector('[data-sc-offline-x]')).display};
 const staleSnapshot=structuredClone(telemetrySnapshot);staleSnapshot.work_unit.telemetry.context.observed_at_ms=telemetryNow-3600001;window.renderSurveyCorpsTaskView(root,staleSnapshot);
-telemetryCases.expired={percent:root.querySelector('[data-sc-usage-percent]').textContent,fill:root.querySelector('[data-sc-usage-fill]').style.width,meterRole:root.querySelector('[data-sc-usage-track]').getAttribute('role'),iconState:root.querySelector('[data-sc-request-pack]').dataset.state};
+telemetryCases.expired={visibleText:usage.innerText.trim(),usageTooltip:usage.title,fill:root.querySelector('[data-sc-usage-fill]').style.width,meterRole:track.getAttribute('role'),meterText:track.getAttribute('aria-valuetext'),iconState:root.querySelector('[data-sc-request-pack]').dataset.state};
 window.renderSurveyCorpsTaskView(root,{view_id:'telemetry:empty',state:'dev_in_progress',work_unit:{roles:[],telemetry:{}}});
-telemetryCases.empty={context:root.querySelector('[data-sc-usage-percent]').textContent,state:root.querySelector('[data-sc-request-pack]').dataset.state,aria:root.querySelector('[data-sc-request-icon]').getAttribute('aria-label'),tooltip:root.querySelector('[data-sc-request-icon]').getAttribute('title'),red:getComputedStyle(root.querySelector('[data-sc-request-icon]')).color};
+telemetryCases.empty={context:usage.innerText.trim(),state:root.querySelector('[data-sc-request-pack]').dataset.state,aria:root.querySelector('[data-sc-request-icon]').getAttribute('aria-label'),tooltip:root.querySelector('[data-sc-request-icon]').getAttribute('title'),red:getComputedStyle(root.querySelector('[data-sc-request-icon]')).color};
 window.renderSurveyCorpsTaskView(root,{view_id:'telemetry:partial',state:'dev_in_progress',work_unit:{roles:[],telemetry:{request_samples:samples(0).slice(0,9)}}});
 telemetryCases.partial={state:pack.dataset.state,aria:icon.getAttribute('aria-label')};
 Date.now=()=>telemetryNow+2000;
@@ -532,10 +532,13 @@ const wifiLabel=(count,level)=>"过去 60 分钟内最近 10 次已结束请求�
   for (const [count,[state,level]] of Object.entries(resultByRetry)){
     assert.deepEqual(result.telemetryCases.thresholds[count],{state,label:wifiLabel(count,level)});
   }
-  assert.deepEqual(result.telemetryCases.boundary,{fill:"50%",percent:"50%",meterValue:"50",state:"green",aria:wifiLabel(3,"低"),tooltip:wifiLabel(3,"低"),branchBeforeUsage:4,usageBeforeIcon:4});
+  assert.deepEqual(result.telemetryCases.boundary,{
+    fill:"25.5%",visibleText:"",usageTooltip:"上下文用量 · 51 / 200 个 token (25.5%)",meterValue:"25.5",meterText:"25.5%",
+    state:"green",aria:wifiLabel(3,"低"),tooltip:wifiLabel(3,"低"),branchBeforeUsage:4,usageBeforeIcon:4,
+  });
   assert.deepEqual(result.telemetryCases.offline,{state:"offline",aria:"当前设备离线",x:"inline"});
   assert.deepEqual(result.telemetryCases.online,{state:"green",aria:wifiLabel(3,"低"),x:"none"});
-  assert.deepEqual(result.telemetryCases.expired,{percent:"暂无数据",fill:"0px",meterRole:null,iconState:"green"});
+  assert.deepEqual(result.telemetryCases.expired,{visibleText:"暂无数据",usageTooltip:"",fill:"0px",meterRole:null,meterText:null,iconState:"green"});
   const unknownLabel="过去 60 分钟内已观测 0/10 次完整请求，样本不足";
   assert.deepEqual(result.telemetryCases.empty,{context:"暂无数据",state:"unknown",aria:unknownLabel,tooltip:unknownLabel,red:"rgb(155, 168, 184)"});
   assert.deepEqual(result.telemetryCases.partial,{state:"unknown",aria:"过去 60 分钟内已观测 9/10 次完整请求，样本不足"});
