@@ -390,8 +390,9 @@
         root.querySelector('[data-sc-metric="task-elapsed"]').hidden=!finished;
         root.querySelector('[data-sc-task-elapsed-label]').hidden=!finished;
       }
-      const validObservation=value=>validMetric(value)&&value<=8640000000000000;
       const TELEMETRY_WINDOW_MS=3600000;
+      const isFreshObservation=(value,now)=>validMetric(value)&&value<=8640000000000000&&
+        value<=now&&now-value<=TELEMETRY_WINDOW_MS;
       const requestStatusByPack=new WeakMap();
       const refreshRequestStatuses=()=>{
         const now=Date.now();
@@ -405,8 +406,7 @@
       function renderContextUsage(node,context,locale,copy,now) {
         const {input_tokens:input,window_tokens:window,observed_at_ms:observed}=asObject(context);
         const track=node.querySelector("[data-sc-usage-track]"),fill=node.querySelector("[data-sc-usage-fill]"),percent=node.querySelector("[data-sc-usage-percent]");
-        const fresh=validObservation(observed)&&observed<=now&&now-observed<=TELEMETRY_WINDOW_MS;
-        if (!fresh||!validMetric(input)||!validMetric(window)||!window||input>window) {
+        if (!isFreshObservation(observed,now)||!validMetric(input)||!validMetric(window)||!window||input>window) {
           fill.style.width="0";
           track.setAttribute("aria-hidden","true");
           track.removeAttribute("role");
@@ -433,16 +433,14 @@
       }
       function renderRequestStatus(pack,telemetry,copy,now) {
         const samples=Array.isArray(telemetry?.request_samples)?telemetry.request_samples.filter(sample=>
-          sample&&validObservation(sample.observed_at_ms)&&sample.observed_at_ms<=now&&
-          now-sample.observed_at_ms<=TELEMETRY_WINDOW_MS&&typeof sample.retried==="boolean"
+          sample&&isFreshObservation(sample.observed_at_ms,now)&&typeof sample.retried==="boolean"
         ).sort((first,second)=>first.observed_at_ms-second.observed_at_ms).slice(-10):[];
         const retried=samples.filter(sample=>sample.retried).length,count=samples.length;
         const legacyEvents=Array.isArray(telemetry?.request_events)?telemetry.request_events:[];
-        const disconnects=[telemetry?.final_disconnect_at_ms,...legacyEvents
-          .filter(event=>event?.kind==="final_disconnect").map(event=>event.observed_at_ms)];
         const latestSample=samples.at(-1)?.observed_at_ms??-1;
-        const freshDisconnect=disconnects.some(disconnect=>validObservation(disconnect)&&disconnect<=now&&
-          now-disconnect<=TELEMETRY_WINDOW_MS&&disconnect>latestSample);
+        const isNewerDisconnect=value=>isFreshObservation(value,now)&&value>latestSample;
+        const freshDisconnect=isNewerDisconnect(telemetry?.final_disconnect_at_ms)||
+          legacyEvents.some(event=>event?.kind==="final_disconnect"&&isNewerDisconnect(event.observed_at_ms));
         const offline=navigator.onLine===false?copy.deviceOffline:freshDisconnect?copy.connectionDown:"";
         const state=offline?"offline":count<10?"unknown":retried<=3?"green":retried<=7?"yellow":"red";
         const aria=offline||copy.requestAria(state,retried,count);
