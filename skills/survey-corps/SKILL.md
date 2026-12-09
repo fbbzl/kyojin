@@ -38,14 +38,31 @@ metadata:
 
 当前 `functions.exec` 每会话只定义一次 helper，所有更新串行等待；`store` 保存静态源码字符串，不保存函数。工具名以当前声明为准；首次、显式重新展示或服务端重启后，把完整权威快照作为第三参数强制发送，后续仅传变化。摘要保留结论、证据保留定位，不把日志或源码复制进快照，也不裁剪上报历史。
 
-首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。只在主编排会话中执行采集，首次和明确更新时读取，不单独刷新视图。采集器只输出同一条宿主观测中的输入量、窗口和时间；最近 60 分钟内的上下文样本才显示，压缩或过期观测不显示。请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。浏览器报告离线或有较新的明确断连时显示灰色叉。浏览器恢复在线后取消设备离线提示，晚于断连的请求完成可以确认会话连接恢复。最近 10 个完整请求参与判色，少于 10 个保持灰色未知。重试比例 0–3 为绿、4–7 为黄、8–10 为红。无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。
+首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。只在主编排会话执行采集；首次和明确更新时读取，不单独刷新视图。helper 更新含 `work_unit` 的快照时，用 `git rev-parse --show-toplevel --abbrev-ref HEAD` 读取本地仓库根目录和当前分支；有效的绝对 `work_unit.project_root` 可作为工作目录，命令失败时退回会话工作目录。快照只写入仓库目录名和非 detached 分支名；Git 命令失败时不保留 `work_unit.git`，也不从模型输出恢复。该读取只随快照更新发生，不轮询。采集器只输出同一条宿主观测中的输入量、窗口和时间；最近 60 分钟内的上下文样本才显示，压缩或过期观测不显示。请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。浏览器报告离线或有较新的明确断连时显示灰色叉。浏览器恢复在线后取消设备离线提示，晚于断连的请求完成可以确认会话连接恢复。最近 10 个完整请求参与判色，少于 10 个保持灰色未知。重试比例 0–3 为绿、4–7 为黄、8–10 为红。无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。
 
 ```javascript
-store("sc-update", `async (viewId, change, initial) => {
+store("sc-update", String.raw`async (viewId, change, initial) => {
 const key = "sc-snapshot:" + viewId, saved = initial ?? load(key);
 if (!saved || saved.view_id !== viewId) throw new Error("缺少当前任务缓存；按权威记录重建完整快照。");
 const before = JSON.stringify(saved), snapshot = JSON.parse(before);
 change(snapshot);
+if (snapshot.work_unit) {
+  const work = snapshot.work_unit, gitCommand = { cmd: "git rev-parse --show-toplevel --abbrev-ref HEAD", login: false, max_output_tokens: 512 };
+  const projectRoot = work.project_root;
+  if (typeof projectRoot === "string" && /^(?:[A-Za-z]:[\\/]|\/)/.test(projectRoot) && !projectRoot.startsWith("\\\\")) gitCommand.workdir = projectRoot;
+  try {
+    let git;
+    try { git = await tools.exec_command(gitCommand); } catch (error) { if (!gitCommand.workdir) throw error; }
+    if (git?.exit_code !== 0 && gitCommand.workdir) { delete gitCommand.workdir; git = await tools.exec_command(gitCommand); }
+    if (git.exit_code === 0) {
+      const [root, head] = git.output.trim().split(/\r?\n/);
+      const repository = root?.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+      const branch = head && head !== "HEAD" ? head.trim() : "";
+      if (repository || branch) work.git = { ...(repository ? { repository } : {}), ...(branch ? { branch } : {}) };
+      else delete work.git;
+    } else delete work.git;
+  } catch { delete work.git; }
+}
 if (initial == null && load("sc-current-view") === viewId && JSON.stringify(snapshot) === before) return;
 const directory = load("sc-telemetry-workdir");
 if (directory && snapshot.work_unit) {
@@ -99,7 +116,7 @@ await update("sc-task-view:<work_unit_id>", snapshot => { snapshot.role_details.
 
 角色精确为 `blocked` 时，默认使用 👻 轻微上下漂浮并渐伸、收回固定 CSS 舌头；只有 CR 或 QA 且 `blocker_type` 精确为 `bug` 时，改用 🐞 小幅左右爬动并间歇停顿。两者复用所属角色周期，在总状态为阻断时仍提示，真正暂停、取消、结束或减少动态偏好下静止。`blocker_type=bug` 仅控制装饰，不改变状态或门禁；CR 的 `test_assets` 同时用于下述限定返修门禁，表情仍为普通阻断。不根据摘要关键词推断。
 
-可选 `work_unit.git` 在整个视图最左上角、项目 MCP 上方仅展示仓库名和分支名，以“ · ”连接，不加 Git 前缀；旧 `commit`、`dirty` 兼容保留但不展示。它与右侧总状态共用同一顶栏；宽窄屏均保持左右布局，仓库名和分支名均无有效值时隐藏该内容，状态仍靠右，长文本在左列自然换行，不挤压或覆盖状态。仅在任务开始或交接等明确刷新时采集，不增加 Git 后台读取或轮询。角色精确为 `running` 时，角色名旁显示装饰性 🔥，仅复用合法活动角色判定播放所属角色周期的燃烧动效：火焰轻微非均匀摆动，固定 CSS 火舌变化、火星上升；任务停止、非法活动快照和减少动态偏好下静止，不改变状态标签或交互，也不采集或推测 token 用量。
+可选 `work_unit.git` 在整个视图最左上角、项目 MCP 上方仅展示仓库名和分支名，以“ · ”连接，不加 Git 前缀；旧 `commit`、`dirty` 兼容保留但不展示。它与右侧总状态共用同一顶栏；宽窄屏均保持左右布局，仓库名和分支名均无有效值时隐藏该内容，状态仍靠右，长文本在左列自然换行，不挤压或覆盖状态。快照更新 helper 在每次有效任务快照更新时读取 Git，不增加后台读取或轮询。角色精确为 `running` 时，角色名旁显示装饰性 🔥，仅复用合法活动角色判定播放所属角色周期的燃烧动效：火焰轻微非均匀摆动，固定 CSS 火舌变化、火星上升；任务停止、非法活动快照和减少动态偏好下静止，不改变状态标签或交互，也不采集或推测 token 用量。
 
 左侧角色链圆角虚线框随内容增高，无角色时隐藏；仅合法活动且任务未结束时沿框流动，否则及减少动态下静止。不包含详情、不拦截交互、不改变布局、不新增轮询或 JS 帧循环；线宽和周期见 [MCP App README](mcp-app/README.md#git-信息与角色表情)。
 
@@ -113,7 +130,7 @@ work_unit:
   project_name:          # 可选；当前会话所属项目名称，UI 不展示，不得猜测
   project_root:          # 可选；明确系统绝对根目录，仅用于三槽显示项目级路径，title 保留原路径
   project_mcps: []       # 可选；当前项目已生效的 MCP 名称，由编排者明确提供；UI 左上角折叠展示，不读取本机配置
-  git:                  # 可选；编排者在开始或交接刷新时采集，不轮询；最左上角文本展示
+  git:                  # 可选；快照更新 helper 直接读取本地仓库目录名和分支，不轮询；最左上角展示
     repository:         # 可选；仓库短名称字符串，不传本机路径或远端 URL
     branch:             # 可选；当前分支字符串，游离 HEAD 时省略
     commit:             # 可选；旧字段兼容保留，UI 不展示

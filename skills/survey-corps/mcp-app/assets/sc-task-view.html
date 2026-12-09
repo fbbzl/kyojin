@@ -18,7 +18,6 @@
     .sc-task-view__request-pack { display:flex; flex:none; }
     .sc-task-view__usage-track { display:block; flex:0 1 clamp(56px,14vw,112px); width:clamp(56px,14vw,112px); min-width:0; height:5px; overflow:hidden; border-radius:3px; background:var(--line); }
     .sc-task-view__usage-fill { display:block; width:0; height:100%; border-radius:inherit; background:var(--active); }
-    .sc-task-view__usage-empty { color:var(--text); font-weight:600; white-space:nowrap; }
     .sc-task-view__request-icon { flex:none; width:17px; height:17px; color:var(--muted); }
     .sc-task-view__request-pack[data-state="green"] .sc-task-view__request-icon { color:#71b68a; }
     .sc-task-view__request-pack[data-state="yellow"] .sc-task-view__request-icon { color:#c5a65c; }
@@ -214,7 +213,6 @@
         <div class="sc-task-view__telemetry" data-sc-telemetry hidden>
           <span class="sc-task-view__context-pack" data-sc-context-usage>
             <span class="sc-task-view__usage-track" data-sc-usage-track aria-hidden="true"><span class="sc-task-view__usage-fill" data-sc-usage-fill></span></span>
-            <strong class="sc-task-view__usage-empty" data-sc-usage-empty hidden></strong>
           </span>
           <span class="sc-task-view__request-pack" data-sc-request-pack data-state="unknown">
             <svg class="sc-task-view__request-icon" data-sc-request-icon viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" role="img"><title data-sc-request-title></title><path d="M2 7.5a12 12 0 0 1 16 0M5 10.5a7.5 7.5 0 0 1 10 0M8 13.5a3 3 0 0 1 4 0M10 16.5h.01"/><path data-sc-offline-x d="m5 5 10 10M15 5 5 15" stroke-width="2.4"/></svg>
@@ -262,7 +260,7 @@
           view:"SC 任务流程",gitInfo:"Git 信息",projectMcp:"项目 MCP",playAnimation:"播放动画",
           playAnimationLabel:"播放任务视图动画",workflow:"SC 到 QA 的主工作流程",taskType:"任务类型",
           roles:"参与角色",roleReason:"选择原因",taskElapsed:"累计耗时",taskDetails:"任务信息",currentFile:"当前操作文件",
-          contextRange:(input,window)=>`上下文用量 · ${input} / ${window} 个 token`,telemetryEmpty:"暂无数据",
+          contextRange:(input,window)=>`上下文用量 · ${input} / ${window} 个 token`,
           deviceOffline:"当前设备离线",connectionDown:"已确认连接断开",
           requestAria:(state,retried,count)=>count<10?"过去 60 分钟内已观测 "+count+"/10 次完整请求，样本不足":
             "过去 60 分钟内最近 10 次已结束请求中，"+retried+" 次发生重试（"+
@@ -281,7 +279,7 @@
           view:"SC task workflow",gitInfo:"Git information",projectMcp:"Project MCPs",playAnimation:"Play animation",
           playAnimationLabel:"Play task view animation",workflow:"SC to QA workflow",taskType:"Task type",
           roles:"Roles",roleReason:"Selection reason",taskElapsed:"Total elapsed",taskDetails:"Task details",currentFile:"Current file",
-          contextRange:(input,window)=>`Context usage · ${input} / ${window} tokens`,telemetryEmpty:"No data",
+          contextRange:(input,window)=>`Context usage · ${input} / ${window} tokens`,
           deviceOffline:"Device is offline",connectionDown:"Connection confirmed down",
           requestAria:(state,retried,count)=>count<10?"Past 60 minutes: "+count+"/10 completed request samples; insufficient data":
             "Past 60 minutes, last 10 completed requests: "+retried+"/10 retried, "+
@@ -405,7 +403,7 @@
       window.addEventListener("offline",refreshRequestStatuses);
       function renderContextUsage(node,context,locale,copy,now) {
         const {input_tokens:input,window_tokens:window,observed_at_ms:observed}=asObject(context);
-        const track=node.querySelector("[data-sc-usage-track]"),fill=node.querySelector("[data-sc-usage-fill]"),empty=node.querySelector("[data-sc-usage-empty]");
+        const track=node.querySelector("[data-sc-usage-track]"),fill=node.querySelector("[data-sc-usage-fill]");
         if (!isFreshObservation(observed,now)||!validMetric(input)||!validMetric(window)||!window||input>window) {
           fill.style.width="0";
           track.setAttribute("aria-hidden","true");
@@ -416,8 +414,6 @@
           track.removeAttribute("aria-valuemax");
           track.removeAttribute("aria-label");
           node.removeAttribute("title");
-          empty.textContent=copy.telemetryEmpty;
-          empty.hidden=false;
           return;
         }
         const ratio=input/window,number=new Intl.NumberFormat(locale);
@@ -432,7 +428,6 @@
         track.setAttribute("aria-valuetext",shown);
         track.setAttribute("aria-label",detail);
         node.title=`${detail} (${shown})`;
-        empty.hidden=true;
       }
       function renderRequestStatus(pack,telemetry,copy,now) {
         const samples=Array.isArray(telemetry?.request_samples)?telemetry.request_samples.filter(sample=>
