@@ -328,14 +328,16 @@ assert.match(appTemplate, /event\.key==="ArrowRight"\|\|\(event\.key==="Tab"&&!e
 assert.match(appTemplate, /event\.key==="Tab"&&event\.shiftKey&&event\.target===first/, "Shift+Tab at the first preview control must return to its owning role");
 assert.match(appTemplate, /onPointerOut=event=>\{ if \(lane\.contains\(event\.relatedTarget\)\) return;/, "pointer movement across the workspace gap must keep the preview stable");
 assert.match(appTemplate, /\.sc-task-view__role-preview, \.sc-task-view__preview-link \{ display:none; \}[^}]*details\[data-sc-role\] > \[data-sc-detail-body\] \{ display:grid; \}/, "narrow layouts must stack cards and hide the independent detail and its link");
-assert.match(appTemplate, /sc-task-view__role-preview \{[^}]*align-self:stretch;[^}]*justify-self:end; width:calc\(90% \+ 27px\)/, "the preview must preserve its right edge and expand twenty-seven pixels left from ninety percent");
+assert.match(appTemplate, /sc-task-view__role-preview \{[^}]*align-self:start;[^}]*justify-self:end; width:calc\(90% \+ 27px\);[^}]*margin-block-start:var\(--preview-owner-offset,0px\)/, "the preview must follow its selected role height while preserving its right edge and width");
 assert.match(appTemplate, /preview-content \.sc-task-view__detail \{[^}]*padding:20px 0;/, "desktop field frames must share the file strip width without horizontal detail padding");
 assert.match(appTemplate, /\.sc-task-view__preview-content \.sc-task-view__detail \{[^}]*align-content:start;/, "desktop role details must begin at the top of the preview");
 assert.match(appTemplate, /sc-task-view__detail \{ display:grid; gap:16px; padding:12px 0;/, "inline field frames must share the file strip width");
 assert.match(appTemplate, /data-sc-preview-size inert aria-hidden="true"/, "natural-size reserve copies must be inert and absent from the accessible tree");
 assert.match(appTemplate, /sc-task-view__preview-size \{[^}]*visibility:hidden; pointer-events:none/, "size reserve copies must never display or intercept a pointer");
 assert.match(appTemplate, /function cloneRoleDetail\(source\)/, "visible and natural-size detail copies share one clone helper");
-assert.match(appTemplate, /renderPreviewSize\(root,copy\)[\s\S]*?cloneRoleDetail\(source\)/, "size reserve copies must use the shared clone helper without preview markers");
+assert.match(appTemplate, /function renderPreviewSize\(root,copy\) \{\s*const role=previewRoleFor\(root\),source=role&&root\.querySelector\([\s\S]*?cloneRoleDetail\(source\)/, "size reserve copies must follow the previewed role instead of reserving every role's tallest detail");
+assert.match(appTemplate, /renderPreviewSize\(root,copyByLocale\[root\.lang\]\);/, "preview sizing must refresh when pointer or keyboard changes its owning role");
+assert.match(appTemplate, /style\.setProperty\("--preview-owner-offset"/, "the detail panel must keep its connector attached to the previewed role");
 assert.match(appTemplate, /source=root\.querySelector[\s\S]*?preview=cloneRoleDetail\(source\)/, "visible preview uses the same natural-size clone");
 assert.match(appTemplate, /copy\.removeAttribute\("data-sc-detail-body"\)/, "natural-size and visible copies drop their source detail marker");
 assert.match(appTemplate, /sc-task-view__preview-link \{[^}]*height:2px; background:var\(--focus\); box-shadow:0 0 4px/, "the preview owner must connect to the detail with a thin softly highlighted line");

@@ -6,6 +6,12 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const playwright = process.env.SC_PLAYWRIGHT_PATH || path.join(os.homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright");
 const { chromium } = require(playwright);
+const executablePath = [process.env.SC_BROWSER_PATH,
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+].filter(Boolean).find(fs.existsSync);
+assert.ok(executablePath, "Chrome or Edge is required for the SC pointer regression test");
 const rendererPath = "skills/survey-corps/mcp-app/assets/sc-task-view.html";
 const source = process.env.SC_POINTER_BASELINE
   ? spawnSync("git", ["show", process.env.SC_POINTER_BASELINE + ":" + rendererPath], { encoding: "utf8" })
@@ -86,9 +92,9 @@ const finished = {
 // SC-HANDOFF-FILES: retained delivery history must not show labels or disrupt finished iframe exit.
 finished.handoffs = [{ work_unit_id: finished.work_unit.work_unit_id, handoff_id: "pointer:files", from: "dev", to: "cr", handoff_result: "accepted", files: ["D:/workspace/kyojin/skills/survey-corps/mcp-app/assets/sc-task-view.html", "D:/workspace/kyojin/skills/survey-corps/mcp-app/test-ui-behavior.js"] }];
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "sc-pointer-exit-qa-"));
-const report = { baseline: process.env.SC_POINTER_BASELINE || "working-tree", errors: [], console: [], cases: [] };
+const report = { baseline: process.env.SC_POINTER_BASELINE || "working-tree", errors: [], console: [], cases: [], naturalHeights: [] };
 
-async function fixture(browser, zoom, width = 680, reduced = false) {
+async function fixture(browser, zoom, width = 680, reduced = false, payload = finished) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 1700 }, reducedMotion: reduced ? "reduce" : "no-preference" });
   page.on("pageerror", error => report.errors.push(error.message));
   page.on("console", message => { if (["error", "warning"].includes(message.type())) report.console.push(message.text()); });
@@ -96,6 +102,18 @@ async function fixture(browser, zoom, width = 680, reduced = false) {
   await page.locator("iframe").evaluate((node, value) => { node.style.width = value.width + "px"; node.srcdoc = '<main id="root">' + value.html + '</main>'; }, { width, html: template });
   const frame = await page.locator("iframe").contentFrame();
   await frame.locator("body").evaluate((_, value) => {
+    const NativeObserver = window.ResizeObserver;
+    window.roleObservers = { created: 0, disconnected: 0 };
+    window.ResizeObserver = class extends NativeObserver {
+      observe(target, options) {
+        if (target.matches("[data-sc-roles]")) { this.roleLane = true; roleObservers.created++; }
+        super.observe(target, options);
+      }
+      disconnect() {
+        if (this.roleLane) { roleObservers.disconnected++; this.roleLane = false; }
+        super.disconnect();
+      }
+    };
     document.documentElement.style.zoom = value.zoom;
     renderSurveyCorpsTaskView(document.getElementById("root"), value.payload);
     window.measure = () => {
@@ -103,7 +121,7 @@ async function fixture(browser, zoom, width = 680, reduced = false) {
       const panel = document.querySelector("[data-sc-role-preview]").getBoundingClientRect(), doc = document.documentElement;
       return { owner: document.getElementById("root").__scPreviewRole, view: [view.width, view.height, view.bottom], panel: [panel.width, panel.height], scroll: [doc.scrollWidth, doc.clientWidth, doc.scrollHeight, doc.clientHeight], gutter: innerWidth - doc.clientWidth, summaryVisible: document.querySelector("[data-sc-preview-summary] .sc-task-view__summary-title").checkVisibility({ visibilityProperty: true }) };
     };
-  }, { zoom, payload: finished });
+  }, { zoom, payload });
   return { page, frame };
 }
 
@@ -121,10 +139,11 @@ async function pointerExit(browser, zoom, width = 680, reduced = false) {
       function sample() { trace.push(measure()); if (tracing) requestAnimationFrame(sample); }
       sample(); return measure();
     });
-    if (width > 560) {
-      assert.equal(before.owner, role, "the intended hovered role owns the desktop preview");
-      assert.equal(before.summaryVisible, false, "desktop hover really switches away from the task summary");
-    }
+    assert.equal(before.owner, null, "finished role hover keeps the task summary as owner");
+    assert.equal(before.summaryVisible, true, "finished hover preserves the visible task summary");
+    await frame.locator('[data-sc-role="' + role + '"] > summary').focus();
+    assert.deepEqual(await frame.locator("body").evaluate(() => measure()), before, "finished keyboard focus preserves summary geometry");
+    await frame.locator("body").evaluate(() => document.activeElement.blur());
     await page.mouse.move(1100, 10, { steps: 5 });
     await page.waitForTimeout(100);
     const frames = await frame.locator("body").evaluate(() => { tracing = false; return trace; });
@@ -138,6 +157,129 @@ async function pointerExit(browser, zoom, width = 680, reduced = false) {
     }
     assert.equal(frames.at(-1).summaryVisible, true, "pointer outside iframe returns to visible task summary");
   }
+  await page.close();
+}
+
+const running = {
+  view_id: "sc-task-view:height-pointer",
+  state: "ready_for_qa",
+  work_unit: { work_unit_id: "height-pointer", target: "角色间距与当前详情自然高度", roles: ["cr", "qa"] },
+  role_details: {
+    cr: { status: "passed", summary: "长审查记录 ".repeat(260), evidence: ["已审查 ".repeat(50)], risks: ["边界检查"] },
+    qa: { status: "running", summary: "执行测试", evidence: ["本轮检查"] },
+  },
+  handoffs: [{ work_unit_id: "height-pointer", handoff_id: "height:files", from: "cr", to: "qa", handoff_result: "accepted", files: ["XmlSchemaParser.java", "BasicSchemaType.java", "SchemaContext.java", "SchemaSerializer.java", "SchemaView.java", "SchemaSerializerConfiguration.java"] }],
+};
+
+async function heightSample(frame) {
+  return frame.locator("body").evaluate(() => {
+    const root = document.getElementById("root"), owner = root.__scPreviewRole;
+    const box = selector => root.querySelector(selector).getBoundingClientRect();
+    const panel = box("[data-sc-role-preview]"), lane = box(".sc-task-view__role-lane");
+    const card = box('[data-sc-role="' + owner + '"]');
+    const link = box("[data-sc-preview-link]:not([hidden])"), fields = [...root.querySelectorAll("[data-sc-preview-body] .sc-task-view__detail-field")];
+    const connector = box(".sc-task-view__connector"), labels = box(".sc-task-view__connector-files");
+    return {
+      owner, lane: lane.height, panel: panel.height, width: panel.width,
+      ownerDelta: panel.top - card.top, linkDelta: link.right - panel.left,
+      linkInside: link.top >= panel.top && link.bottom <= panel.bottom,
+      laneEnd: lane.bottom - box("[data-sc-role=qa]").bottom,
+      connectorExtra: connector.height - labels.height,
+      tail: panel.bottom - fields.at(-1).getBoundingClientRect().bottom,
+      fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      observers: { ...roleObservers },
+    };
+  });
+}
+
+function assertNatural(sample, zoom) {
+  assert.ok(Math.abs(sample.laneEnd) < 1.5, "the role frame ends at the final card");
+  assert.ok(sample.connectorExtra <= 40 * zoom, "file connector retains only its natural stems and padding");
+  assert.ok(Math.abs(sample.ownerDelta) < 1.5, "the detail top follows its owner in layout coordinates");
+  assert.ok(Math.abs(sample.linkDelta) < 1.5 && sample.linkInside, "the ownership line meets the current panel");
+  assert.ok(sample.tail <= 50 * zoom, "current detail has no height reserved for other roles");
+  assert.equal(sample.fits, true, "current detail does not overflow horizontally");
+}
+
+// SC-HEIGHT-001, P1: six-file handoff, short/long previews, real pointer and keyboard routes.
+async function naturalHeight(browser, zoom, width) {
+  const { page, frame } = await fixture(browser, zoom, width, true, running);
+  const short = await heightSample(frame);
+  assert.equal(await frame.locator(".sc-task-view__connector-file").count(), 6);
+  assert.equal(short.owner, "qa"); assertNatural(short, zoom);
+  await frame.locator("[data-sc-role=cr] > summary").hover();
+  const long = await heightSample(frame);
+  assert.equal(long.owner, "cr"); assertNatural(long, zoom);
+  assert.ok(long.panel > short.panel + 100 * zoom, "long details expand only their own preview");
+  assert.ok(Math.abs(long.lane - short.lane) < 1.5, "detail changes do not expand the role chain");
+  await frame.locator("[data-sc-role=qa] > summary").hover();
+  const restored = await heightSample(frame);
+  assert.equal(restored.owner, "qa"); assertNatural(restored, zoom);
+  assert.ok(Math.abs(restored.panel - short.panel) < 1.5, "short details shrink back after a long preview");
+  await crossPreviewGap(page, frame);
+  await frame.locator("[data-sc-role=cr] > summary").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await frame.locator("[data-sc-preview-body]").evaluate(node => document.activeElement === node), true, "keyboard enters the owning detail");
+  assert.equal((await heightSample(frame)).owner, "cr");
+  await page.keyboard.press("Escape");
+  assert.equal(await frame.locator("[data-sc-role=cr] > summary").evaluate(node => document.activeElement === node), true, "Escape returns to the owner");
+  await frame.locator("body").evaluate(() => document.activeElement.blur());
+  await frame.locator("[data-sc-role=qa] > summary").hover();
+  const resized = await resizeAndLifecycle(page, frame, width, zoom);
+  if (zoom === 1 && width === 680) await frame.locator(".sc-task-view").screenshot({ path: path.join(evidence, "six-files-qa.png") });
+  report.naturalHeights.push({ zoom, width, short, long, restored, resized });
+  await page.close();
+}
+
+async function crossPreviewGap(page, frame) {
+  const card = await frame.locator("[data-sc-role=qa] > summary").boundingBox();
+  const panel = await frame.locator("[data-sc-role-preview]").boundingBox();
+  const y = card.y + card.height / 2;
+  await page.mouse.move(card.x + card.width - 2, y);
+  await page.mouse.move((card.x + card.width + panel.x) / 2, y, { steps: 5 });
+  assert.equal((await heightSample(frame)).owner, "qa", "the workspace gap keeps the current owner");
+  await page.mouse.move(panel.x + 8, y, { steps: 5 });
+  assert.equal((await heightSample(frame)).owner, "qa", "the pointer can enter the short preview");
+  await page.mouse.move(1100, 10, { steps: 5 });
+  assert.equal((await heightSample(frame)).owner, "qa", "iframe exit restores the active role");
+}
+
+// SC-HEIGHT-002, P1: actual iframe resize and observer lifecycle cannot leave the panel detached.
+async function resizeAndLifecycle(page, frame, width, zoom) {
+  await page.locator("iframe").evaluate((node, width) => node.style.width = width + "px", width === 960 ? 590 : 960);
+  await page.waitForTimeout(80);
+  const resized = await heightSample(frame); assertNatural(resized, zoom);
+  await frame.locator("body").evaluate((_, payload) => {
+    renderSurveyCorpsTaskView(document.getElementById("root"), payload);
+    renderSurveyCorpsTaskView(document.getElementById("root"), payload);
+  }, running);
+  assert.deepEqual((await heightSample(frame)).observers, { created: 1, disconnected: 0 }, "refresh reuses one role observer");
+  await frame.locator("body").evaluate(() => { window.detachedRoot = document.getElementById("root"); detachedRoot.remove(); });
+  const disconnected = await frame.locator("body").evaluate(() => new Promise(resolve => {
+    let frames = 0;
+    function sample() {
+      if (roleObservers.disconnected === 1 || frames++ >= 120) resolve(roleObservers.disconnected);
+      else requestAnimationFrame(sample);
+    }
+    sample();
+  }));
+  assert.equal(disconnected, 1, "removing the root disconnects its observer");
+  await frame.locator("body").evaluate((_, payload) => { document.body.append(detachedRoot); renderSurveyCorpsTaskView(detachedRoot, payload); }, running);
+  assert.deepEqual((await heightSample(frame)).observers, { created: 2, disconnected: 1 }, "reattachment binds one fresh observer");
+  assertNatural(await heightSample(frame), zoom);
+  return resized;
+}
+
+// SC-HEIGHT-003, P2: narrow screens retain native inline detail expansion.
+async function narrowHeight(browser, zoom) {
+  const { page, frame } = await fixture(browser, zoom, 320, true, running);
+  assert.equal(await frame.locator("[data-sc-role-preview]").isVisible(), false);
+  assert.equal(await frame.locator("[data-sc-role=qa] > [data-sc-detail-body]").isVisible(), true);
+  await frame.locator("[data-sc-role=cr] > summary").click();
+  assert.equal(await frame.locator("[data-sc-role=cr] > [data-sc-detail-body]").isVisible(), true);
+  assert.equal(await frame.locator("[data-sc-role=qa] > [data-sc-detail-body]").isVisible(), false);
+  assert.equal(await frame.locator("body").evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  report.naturalHeights.push({ zoom, width: 320, inline: true });
   await page.close();
 }
 
@@ -166,13 +308,17 @@ async function readingAndScroll(browser) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ headless: true, channel: "chrome" });
+  const browser = await chromium.launch({ headless: true, executablePath });
   try {
     for (const zoom of [.8, 1, 1.25]) await pointerExit(browser, zoom);
     await pointerExit(browser, 1, 320, true);
+    for (const zoom of [.8, 1, 1.25]) {
+      for (const width of [960, 680]) await naturalHeight(browser, zoom, width);
+      await narrowHeight(browser, zoom);
+    }
     await readingAndScroll(browser);
     assert.deepEqual(report.errors, []); assert.deepEqual(report.console, []);
-    console.log("SC pointer exit regression passed (fixed iframe, three zooms, narrow reduced motion, reading and native scroll).");
+    console.log("SC pointer and natural-height regression passed (three zooms, six-file handoff, gap, keyboard, resize, observer lifecycle, narrow layout and native scroll).");
   } finally {
     fs.writeFileSync(path.join(evidence, "result.json"), JSON.stringify(report, null, 2));
     console.log("Browser evidence retained: " + evidence);
