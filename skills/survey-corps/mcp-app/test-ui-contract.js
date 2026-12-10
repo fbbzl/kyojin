@@ -12,8 +12,8 @@ assert.ok(!isSourceTree || fs.existsSync(skillPath), "repository Skill is missin
 const skill = isSourceTree ? fs.readFileSync(skillPath, "utf8") : null;
 const script = appTemplate.match(/<script>([\s\S]*?)<\/script>/)[1];
 const context = { window: { addEventListener() {}, removeEventListener() {} } };
-vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.statusContract={resolveLocale,copyByLocale,stateText,stateClass,renderGitInfo,resolveActiveRole,renderWorkflowMotion,renderRootMetadata,taskSummaryNode,roleEmoji,filePath,observeFileActivity,handoffFiles,displayFilePath,setFileSlot};})();"), context, { timeout: 1000 });
-const { resolveLocale, copyByLocale, stateText, stateClass, renderGitInfo, resolveActiveRole, renderWorkflowMotion, renderRootMetadata, taskSummaryNode, roleEmoji, filePath, observeFileActivity, handoffFiles, displayFilePath, setFileSlot } = context.window.statusContract;
+vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.statusContract={resolveLocale,copyByLocale,stateText,stateClass,renderGitInfo,resolveActiveRole,renderWorkflowMotion,renderRootMetadata,taskSummaryNode,roleEmoji,filePath,observeFileActivity,handoffFiles,displayFilePath,setFileSlot,previewRoleFor};})();"), context, { timeout: 1000 });
+const { resolveLocale, copyByLocale, stateText, stateClass, renderGitInfo, resolveActiveRole, renderWorkflowMotion, renderRootMetadata, taskSummaryNode, roleEmoji, filePath, observeFileActivity, handoffFiles, displayFilePath, setFileSlot, previewRoleFor } = context.window.statusContract;
 const zh = copyByLocale["zh-CN"];
 const chineseStateText = value => stateText(value, "zh-CN");
 const activityInput=(current,view_id="files",state="dev_in_progress")=>({view_id,state,role_details:{dev:{file_activity:{previous:"src/a.js",current,next:"test/c.js"}}}});
@@ -219,7 +219,6 @@ assert.doesNotMatch(appTemplate, /is-showing-summary[^}]*\{[^}]*(?:grid-template
 assert.match(appTemplate, /replaceChildren\(\.\.\.\(root\.__scSummaryInPreview\?\[taskSummaryNode\(root,copy\)\]:\[\]\)\)/, "only a finished task without selected running roles may populate the summary");
 assert.match(appTemplate, /finishedStatuses\.has\(normalizedStatus\(state\)\)\|\|asObject\(work\)\.execution_finished===true/, "explicit execution completion must expose a conclusion for any workflow result");
 assert.match(appTemplate, /const result=data\.result\|\|root\.__scConclusionFallback\|\|""/, "missing summaries must display a status conclusion when the execution has ended");
-assert.match(appTemplate, /if \(root\.__scSummaryInPreview\) return null;/, "ended execution summaries must take priority over role previews");
 assert.doesNotMatch(appTemplate, /任务上下文|data-sc-context-panel|sc-task-view__context-panel/, "the task context panel must be removed from the view");
 assert.doesNotMatch(appTemplate, /SC TASK FLOW|<h2\b/, "the redundant visual task-flow title must not render");
 assert.match(appTemplate, /<dl class="sc-task-view__metadata">[\s\S]*?<dt data-sc-copy="taskType"><\/dt><dd data-sc-field="task_type">[\s\S]*?<dt data-sc-copy="roles"><\/dt><dd data-sc-selected-roles>[\s\S]*?<dt data-sc-copy="roleReason"><\/dt><dd data-sc-field="role_selection_reason">/, "required task metadata must remain in the stable label-value list");
@@ -319,7 +318,27 @@ assert.match(appTemplate, /\.sc-task-view__workspace \{ display:grid; grid-templ
 assert.match(appTemplate, /data-sc-workspace>[\s\S]*?data-sc-roles[\s\S]*?data-sc-role-preview/, "the role lane must precede the right-side detail preview");
 assert.match(appTemplate, /details\[data-sc-role\] \{ position:relative; width:100%;/, "role cards must fill the one-quarter-width desktop role lane");
 assert.match(appTemplate, /details\[data-sc-role\] > \[data-sc-detail-body\] \{ display:none; \}/, "desktop role details must render in the shared preview");
-assert.match(appTemplate, /function previewRoleFor\(root\) \{[\s\S]*?if \(root\.__scSummaryInPreview\) return null;[\s\S]*?root\.__scHoveredRole,root\.__scFocusedRole,root\.__scResolvedActiveRole/, "hover and keyboard focus may preview roles only while the execution is unfinished");
+assert.match(appTemplate, /function detailField\(body,label,value\) \{[\s\S]*?if \(!renderList\(content,value\)\) return;[\s\S]*?body\.append\(section\);/, "empty or whitespace-only detail fields must not create blank sections");
+assert.match(appTemplate, /sc-task-view__role-preview \{[^}]*grid-template-rows:auto auto;[^}]*align-self:start;/, "the detail panel must size itself to its visible content");
+assert.match(appTemplate, /sc-task-view__preview-body \{[^}]*align-self:start;/, "the visible detail body must retain its natural height");
+assert.doesNotMatch(appTemplate, /sc-task-view__detail-content:empty/, "empty detail content must not reserve artificial height");
+assert.match(appTemplate, /html, body, \.sc-task-view, \.sc-task-view \* \{[^}]*scrollbar-width:none;/, "the iframe and all SC descendants hide native scrollbar rails");
+assert.match(appTemplate, /html::-webkit-scrollbar, body::-webkit-scrollbar, \.sc-task-view::-webkit-scrollbar, \.sc-task-view \*::-webkit-scrollbar \{[^}]*display:none;/, "Chromium and WebKit scrollbar rails must remain invisible");
+const previewState = {
+  __scSelectedRoles: ["req", "dev", "cr"],
+  __scHoveredRole: "req",
+  __scFocusedRole: "dev",
+  __scResolvedActiveRole: "cr",
+  querySelector: () => ({ contains: () => false }),
+};
+context.document = { activeElement: {} };
+assert.equal(previewRoleFor(previewState), "req", "an unfinished task previews the hovered role first");
+assert.equal(previewRoleFor({ ...previewState, __scHoveredRole: null }), "dev", "focus previews a role without a hovered role");
+assert.equal(previewRoleFor({ ...previewState, __scHoveredRole: null, __scFocusedRole: null }), "cr", "the active role is the unfinished fallback");
+const finishedPreview = { ...previewState, __scSummaryInPreview: true };
+assert.equal(previewRoleFor(finishedPreview), null, "a finished task defaults to its summary despite hover or focus");
+assert.equal(previewRoleFor({ ...finishedPreview, __scClickedRole: "cr" }), "cr", "explicit selection keeps a finished role visible");
+assert.equal(previewRoleFor({ ...finishedPreview, __scClickedRole: "qa" }), null, "a removed selection returns to the finished summary");
 assert.match(appTemplate, /function bindRolePreview\(root\)[\s\S]*?pointerover[\s\S]*?focusin[\s\S]*?focusout/, "role preview must respond to pointer and keyboard focus");
 assert.match(appTemplate, /data-sc-preview-body tabindex="-1"/, "the independent detail region must be focusable when it has no subskill controls");
 assert.doesNotMatch(appTemplate, /按 → 进入详情，Shift\+Tab 返回角色卡/, "the requested keyboard instruction must not render");

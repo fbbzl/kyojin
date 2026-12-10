@@ -5,6 +5,8 @@
 <section class="sc-task-view">
   <style>
     .sc-task-view { --bg:#080b10; --panel:#0d1219; --panel-active:#101923; --line:#4b5869; --text:#e8edf3; --muted:#9ba8b8; --focus:#b9e2ff; --pending:#95a3b5; --active:#46b8ee; --completed:#27c9b0; --ok:#4bd882; --warn:#e9c85c; --revision:#ec9b4f; --danger:#ed7589; --unknown:#fff; --motion-period:1.8s; box-sizing:border-box; width:min(680px,100%); margin:0 auto; padding:20px; border:2px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:13px/1.6 "Segoe UI Variable","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif; }
+    html, body, .sc-task-view, .sc-task-view * { scrollbar-width:none; }
+    html::-webkit-scrollbar, body::-webkit-scrollbar, .sc-task-view::-webkit-scrollbar, .sc-task-view *::-webkit-scrollbar { width:0; height:0; display:none; }
     .sc-task-view *, .sc-task-view *::before, .sc-task-view *::after { box-sizing:inherit; }
     .sc-task-view h3, .sc-task-view p { margin:0; }
     .sc-task-view h3 { margin-top:10px; color:var(--muted); font-size:11px; text-transform:uppercase; }
@@ -96,7 +98,7 @@
     .sc-task-view__lane-frame rect { x:1px; y:1px; width:calc(100% - 2px); height:calc(100% - 2px); rx:12px; fill:none; stroke:var(--line); stroke-width:2px; stroke-dasharray:6px 6px; }
     .sc-task-view.is-running .sc-task-view__lane-frame rect { animation:sc-lane-flow 1.2s linear infinite; }
     .sc-task-view__roles { position:relative; display:flex; flex:1; flex-direction:column; align-items:stretch; }
-    .sc-task-view__role-preview { display:grid; grid-template-rows:auto minmax(0,1fr); align-self:start; justify-self:end; width:calc(90% + 27px); min-width:0; margin-block-start:var(--preview-owner-offset,0px); padding:14px; border:2px solid var(--line); border-radius:6px; background:var(--panel); }
+    .sc-task-view__role-preview { display:grid; grid-template-rows:auto auto; align-self:start; justify-self:end; width:calc(90% + 27px); min-width:0; margin-block-start:var(--preview-owner-offset,0px); padding:14px; border:2px solid var(--line); border-radius:6px; background:var(--panel); }
     .sc-task-view__preview-content { display:grid; min-width:0; overflow-wrap:anywhere; }
     .sc-task-view__file-activity { align-self:start; box-sizing:content-box; min-width:0; height:26px; margin-bottom:10px; border:2px solid var(--line); border-radius:6px; overflow:hidden; font-size:11px; line-height:11px; }
     .sc-task-view__file-activity[aria-hidden="true"] { visibility:hidden; }
@@ -108,7 +110,7 @@
     @media (max-width:560px) { .sc-task-view [data-sc-role] .sc-task-view__file-activity { display:block; margin-bottom:0; } }
     @keyframes sc-file-switch { from { transform:translateY(7.5px); } to { transform:translateY(-3.5px); } }
     .sc-task-view__preview-content .sc-task-view__detail { display:grid; align-content:start; gap:24px; padding:20px 0; border-top:0; }
-    .sc-task-view__preview-body { display:grid; grid-area:1/1; align-self:stretch; min-width:0; }
+    .sc-task-view__preview-body { display:grid; grid-area:1/1; align-self:start; min-width:0; }
     .sc-task-view__preview-size { display:grid; grid-area:1/1; align-self:start; min-width:0; visibility:hidden; pointer-events:none; user-select:none; }
     .sc-task-view__preview-size > * { grid-area:1/1; align-self:start; min-width:0; }
     .sc-task-view__preview-summary { display:none; grid-area:1/1; align-self:start; min-width:0; }
@@ -166,7 +168,6 @@
     .sc-task-view__detail { display:grid; gap:16px; padding:12px 0; border-top:2px solid #273241; }
     .sc-task-view__detail-field, .sc-task-view__summary-content > section { min-width:0; padding:10px 12px; border:2px solid var(--line); border-radius:6px; }
     .sc-task-view .sc-task-view__detail-field > h3 { margin:0 0 8px; font-size:13px; }
-    .sc-task-view__detail-content:empty { min-height:1.6em; min-height:1lh; }
     .sc-task-view [data-sc-detail-body].is-detail-revealing { animation:sc-detail-reveal 180ms ease-out 1; }
     .sc-task-view [data-sc-preview-body].is-detail-revealing { animation:sc-preview-reveal 180ms ease-out 1; }
     .sc-task-view__detail ul { margin:5px 0 0; padding-left:18px; }
@@ -555,12 +556,12 @@
         view.classList.toggle("has-waiting-motion",taskState==="needs_user_confirm"||!stoppedStates.has(taskState));
         view.classList.toggle("has-blocked-motion",!["paused","waiting"].includes(taskState)&&!finishedStatuses.has(taskState));
       }
-      function renderList(container,value) { const values=asList(value).map(safeText).filter(text=>text.trim()); container.replaceChildren(); if (!values.length) return; const list=document.createElement("ul"); list.append(...listItems(values)); container.append(list); }
+      function renderList(container,value) { const values=asList(value).map(safeText).filter(text=>text.trim()); container.replaceChildren(); if (!values.length) return false; const list=document.createElement("ul"); list.append(...listItems(values)); container.append(list); return true; }
       function detailField(body,label,value) {
         const section=document.createElement("section"),content=document.createElement("div");
         section.className="sc-task-view__detail-field";
         content.className="sc-task-view__detail-content";
-        renderList(content,value);
+        if (!renderList(content,value)) return;
         section.append(textElement("h3",label),content);
         body.append(section);
       }
@@ -583,7 +584,7 @@
       }
       function previewRoleFor(root) {
         const selected=root.__scSelectedRoles||[];
-        if (root.__scSummaryInPreview) return null;
+        if (root.__scSummaryInPreview) return selected.includes(root.__scClickedRole)?root.__scClickedRole:null;
         if (root.querySelector("[data-sc-role-preview]").contains(document.activeElement)&&selected.includes(root.__scFocusedRole)) return root.__scFocusedRole;
         return [root.__scHoveredRole,root.__scFocusedRole,root.__scResolvedActiveRole].find(role=>selected.includes(role))||null;
       }
@@ -664,7 +665,7 @@
       function renderPreviewSize(root,copy) {
         const role=previewRoleFor(root),source=role&&root.querySelector(`[data-sc-role="${role}"] > [data-sc-detail-body]`);
         const copies=source?[cloneRoleDetail(source)]:[];
-        if (root.__scSummaryInPreview) copies.push(taskSummaryNode(root,copy));
+        if (!role&&root.__scSummaryInPreview) copies.push(taskSummaryNode(root,copy));
         root.querySelector("[data-sc-preview-size]").replaceChildren(...copies);
       }
       function positionRolePreview(root) {
@@ -712,10 +713,12 @@
         const onFocusIn=event=>{ const role=roleFrom(event.target); if (!role||role===root.__scFocusedRole) return; root.__scFocusedRole=role; renderRolePreview(root); };
         const onFocusOut=event=>{ const from=roleFrom(event.target),to=roleFrom(event.relatedTarget); if (!from||from===to) return; root.__scFocusedRole=to; renderRolePreview(root); };
         const onKeyDown=event=>{
-          if (!preview.checkVisibility({visibilityProperty:true})||!root.querySelector("[data-sc-preview-body]").checkVisibility({visibilityProperty:true})) return;
           const card=event.target.closest?.("[data-sc-role]"),summary=card?.querySelector(":scope > summary");
+          if (event.target===summary&&event.key==="ArrowRight"&&root.__scSummaryInPreview&&root.__scClickedRole!==card.dataset.scRole) summary.click();
+          if (!preview.checkVisibility({visibilityProperty:true})||!root.querySelector("[data-sc-preview-body]").checkVisibility({visibilityProperty:true})) return;
           const controls=()=>[...preview.querySelectorAll("summary,button,a[href],input,select,textarea,[tabindex]")].filter(node=>node.tabIndex>=0&&node.checkVisibility({visibilityProperty:true}));
           if (event.target===summary&&(event.key==="ArrowRight"||(event.key==="Tab"&&!event.shiftKey))) {
+            if (root.__scSummaryInPreview&&root.__scClickedRole!==card.dataset.scRole) return;
             root.__scHoveredRole=null;
             root.__scFocusedRole=card.dataset.scRole;
             renderRolePreview(root);
@@ -871,8 +874,10 @@
         const onClick=event=>{
           const summary=event.target.closest?.("details[data-sc-role] > summary");
           if (!summary||!root.contains(summary)) return;
-          root.__scClickedRole=summary.parentElement.dataset.scRole;
-          root.querySelectorAll("details[data-sc-role]").forEach(node=>node.classList.toggle("is-click-selected",node===summary.parentElement));
+          const role=summary.parentElement.dataset.scRole;
+          root.__scClickedRole=root.__scSummaryInPreview&&root.__scClickedRole===role?null:role;
+          root.querySelectorAll("details[data-sc-role]").forEach(node=>node.classList.toggle("is-click-selected",node.dataset.scRole===root.__scClickedRole));
+          renderRolePreview(root);
           root.__scRoleRippleMotionCleanup?.();
           if (prefersReducedMotion()) return;
           const bounds=summary.getBoundingClientRect();
@@ -974,7 +979,9 @@
         renderRootMetadata(root,work,selectedRoles,copy);
         root.__scSelectedRoles=selectedRoles;
         root.__scRoleDetails=details;
-        root.__scSummaryInPreview=isExecutionFinished(work,state,selectedRoles,details);
+        const summaryInPreview=isExecutionFinished(work,state,selectedRoles,details);
+        if (root.__scSummaryInPreview!==summaryInPreview) root.__scClickedRole=null;
+        root.__scSummaryInPreview=summaryInPreview;
         renderTaskMetrics(root,work,copy);
         renderTaskTelemetry(root,work,locale,copy);
         root.__scDebugMode=asObject(options).debug===true;

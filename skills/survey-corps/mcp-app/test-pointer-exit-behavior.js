@@ -303,7 +303,8 @@ async function readingAndScroll(browser) {
   const state = await frame.locator("body").evaluate(() => ({ y: scrollY, scroll: document.documentElement.scrollHeight, client: document.documentElement.clientHeight, overflow: getComputedStyle(document.documentElement).overflowY }));
   report.reading = { file, horizontalScroll: scroll, ...state };
   assert.ok(state.scroll > state.client && state.y > 0, "real long content retains native vertical scrolling");
-  assert.ok(!["hidden", "clip"].includes(state.overflow), "scrollbars are not suppressed to hide jitter");
+  assert.ok(!["hidden", "clip"].includes(state.overflow), "scrollbars remain usable for long content");
+  assert.equal(await frame.locator("body").evaluate(() => getComputedStyle(document.documentElement).scrollbarWidth), "none", "document scrollbar rail is hidden");
   await page.close();
 }
 

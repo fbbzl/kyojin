@@ -60,7 +60,7 @@ function collectRollout(bytes, threadId) {
   const header = JSON.parse(bytes.toString("utf8", 0, headerEnd).trim());
   if (!isMainRollout(header, threadId)) return undefined;
 
-  let context;
+  let context, contextInvalidated = false;
   for (let start = headerEnd + 1, end; (end = bytes.indexOf(10, start)) !== -1; start = end + 1) {
     const line = bytes.toString("utf8", start, end).trim();
     if (!line) continue;
@@ -68,11 +68,13 @@ function collectRollout(bytes, threadId) {
     if (record.type === "session_meta") return undefined;
     if (record.type === "compacted" || (record.type === "event_msg" && record.payload?.type === "context_compacted")) {
       context = undefined;
+      contextInvalidated = true;
     } else if (record.type === "event_msg" && record.payload?.type === "token_count" && record.payload.info != null) {
       context = usageObservation(record);
+      if (context) contextInvalidated = false;
     }
   }
-  return context ? { context } : {};
+  return { ...(context ? { context } : {}), ...(contextInvalidated ? { context_invalidated: true } : {}) };
 }
 
 function readRequestSamples(database, threadId, now) {

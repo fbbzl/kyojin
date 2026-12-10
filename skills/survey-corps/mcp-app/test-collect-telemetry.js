@@ -15,7 +15,9 @@ const usage = { timestamp, type: "event_msg", payload: { type: "token_count", in
 const records = (...entries) => Buffer.from(entries.map(entry => JSON.stringify(entry)).join("\n") + "\n");
 const expectedContext = { context: { input_tokens: 82, window_tokens: 100, observed_at_ms: Date.parse(timestamp) } };
 assert.deepEqual(collectRollout(records(session(threadId), usage), threadId), expectedContext);
-assert.deepEqual(collectRollout(records(session(threadId), usage, { type: "compacted" }), threadId), {});
+assert.deepEqual(collectRollout(records(session(threadId), usage, { type: "compacted" }), threadId), { context_invalidated: true });
+assert.deepEqual(collectRollout(records(session(threadId), { type: "event_msg", payload: { type: "context_compacted" } }, usage), threadId), expectedContext,
+  "a valid usage observation after compaction restores the current context");
 assert.deepEqual(collectRollout(records(session(threadId), { ...usage, payload: { ...usage.payload, info: { ...usage.payload.info, last_token_usage: { input_tokens: 170 } } } }), threadId), {});
 assert.equal(collectRollout(records(session(threadId), session(otherThread), usage), threadId), undefined);
 const child = { type: "session_meta", payload: { id: threadId, source: { subagent: {} }, thread_source: "subagent" } };

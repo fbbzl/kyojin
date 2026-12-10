@@ -40,7 +40,7 @@ metadata:
 
 当前 `functions.exec` 每会话只定义一次 helper，所有更新串行等待；`store` 保存静态源码字符串，不保存函数。工具名以当前声明为准；首次、显式重新展示或服务端重启后，把完整权威快照作为第三参数强制发送，后续仅传变化。摘要保留结论、证据保留定位，不把日志或源码复制进快照，也不裁剪上报历史。
 
-首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。只在主编排会话执行采集；首次和明确更新时读取，不单独刷新视图。helper 更新含 `work_unit` 的快照时，用 `git rev-parse --show-toplevel --abbrev-ref HEAD` 读取本地仓库根目录和当前分支；有效的绝对 `work_unit.project_root` 可作为工作目录，命令失败时退回会话工作目录。快照只写入仓库目录名和非 detached 分支名；Git 命令失败时不保留 `work_unit.git`，也不从模型输出恢复。该读取只随快照更新发生，不轮询。采集器只输出同一条宿主观测中的输入量、窗口和时间；最近 60 分钟内的上下文样本才显示，压缩或过期观测不显示。请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。浏览器报告离线或有较新的明确断连时显示灰色叉。浏览器恢复在线后取消设备离线提示，晚于断连的请求完成可以确认会话连接恢复。最近 10 个完整请求参与判色，少于 10 个保持灰色未知。重试比例 0–3 为绿、4–7 为黄、8–10 为红。无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。
+首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。只在主编排会话执行采集；首次和明确更新时读取，不单独刷新视图。若缓存路径未初始化，helper 从有效的绝对 `work_unit.project_root` 下定位仓库内 `skills/survey-corps/mcp-app` 采集器并在成功后缓存，不因初始化遗漏跳过采集。helper 更新含 `work_unit` 的快照时，用 `git rev-parse --show-toplevel --abbrev-ref HEAD` 读取本地仓库根目录和当前分支；有效的绝对 `work_unit.project_root` 可作为工作目录，命令失败时退回会话工作目录。快照只写入仓库目录名和非 detached 分支名；Git 命令失败时不保留 `work_unit.git`，也不从模型输出恢复。该读取只随快照更新发生，不轮询。采集器只输出同一条宿主观测中的输入量、窗口和时间；最近 60 分钟内的上下文样本才显示，压缩或过期观测不显示。采集器内部的 `context_invalidated` 仅用于告诉 helper 压缩已清除上下文，不得写入任务快照。采集失败或成功但未产生新观测时，helper 可沿用快照中仍处于 60 分钟窗口的上下文与请求样本；新观测按时间覆盖同类旧值，过期值移除，压缩标记立即清除旧上下文。请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。浏览器报告离线或有较新的明确断连时显示灰色叉。浏览器恢复在线后取消设备离线提示，晚于断连的请求完成可以确认会话连接恢复。最近 10 个完整请求参与判色，少于 10 个保持灰色未知。重试比例 0–3 为绿、4–7 为黄、8–10 为红。无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。
 
 ```javascript
 store("sc-update", String.raw`async (viewId, change, initial) => {
@@ -66,31 +66,55 @@ if (snapshot.work_unit) {
   } catch { delete work.git; }
 }
 if (initial == null && load("sc-current-view") === viewId && JSON.stringify(snapshot) === before) return;
-const directory = load("sc-telemetry-workdir");
-if (directory && snapshot.work_unit) {
-  const existingTelemetry = snapshot.work_unit.telemetry ?? {};
+const work = snapshot.work_unit;
+const projectRoot = work?.project_root;
+const fallbackDirectory = typeof projectRoot === "string" && /^(?:[A-Za-z]:[\\/]|\/)/.test(projectRoot) && !projectRoot.startsWith("\\\\")
+  ? projectRoot.replace(/[\\/]+$/, "") + "/skills/survey-corps/mcp-app"
+  : null;
+const directory = load("sc-telemetry-workdir") ?? fallbackDirectory;
+if (work) {
+  const existingTelemetry = work.telemetry ?? {};
   const legacyDisconnects = Array.isArray(existingTelemetry.request_events)
     ? existingTelemetry.request_events.filter(event => event?.kind === "final_disconnect").map(event => event.observed_at_ms)
     : [];
   let telemetry = {};
-  try {
-    const sample = await tools.exec_command({ cmd: "node --no-warnings ./collect-telemetry.js", workdir: directory, login: false, max_output_tokens: 1024 });
-    if (sample.exit_code === 0) telemetry = JSON.parse(sample.output);
-  } catch { /* Optional telemetry cannot interrupt an authorized workflow update. */ }
+  if (directory) {
+    try {
+      const sample = await tools.exec_command({ cmd: "node --no-warnings ./collect-telemetry.js", workdir: directory, login: false, max_output_tokens: 1024 });
+      if (sample.exit_code === 0) {
+        const collected = JSON.parse(sample.output);
+        if (collected && typeof collected === "object" && !Array.isArray(collected)) {
+          telemetry = collected;
+          store("sc-telemetry-workdir", directory);
+        }
+      }
+    } catch { /* Optional telemetry cannot interrupt an authorized workflow update. */ }
+  }
   const now = Date.now(), cutoff = now - 3600000;
-  const samples = (telemetry.request_samples ?? []).filter(sample =>
+  const freshObservation = value => value && Number.isSafeInteger(value.observed_at_ms) && value.observed_at_ms >= cutoff && value.observed_at_ms <= now;
+  const collectedContext = freshObservation(telemetry.context) ? telemetry.context : null;
+  const existingContext = telemetry.context_invalidated === true ? null : existingTelemetry.context;
+  const context = [existingContext, collectedContext].filter(freshObservation).sort((first, second) =>
+    first.observed_at_ms - second.observed_at_ms
+  ).at(-1);
+  const sampleByTime = new Map();
+  for (const sample of [...(existingTelemetry.request_samples ?? []), ...(telemetry.request_samples ?? [])]) {
+    if (freshObservation(sample) && typeof sample.retried === "boolean") sampleByTime.set(sample.observed_at_ms, sample);
+  }
+  const samples = [...sampleByTime.values()].filter(sample =>
     sample && Number.isSafeInteger(sample.observed_at_ms) && sample.observed_at_ms >= cutoff &&
     sample.observed_at_ms <= now && typeof sample.retried === "boolean"
   ).sort((first, second) => first.observed_at_ms - second.observed_at_ms).slice(-10);
   const disconnect = Math.max(-1, ...[existingTelemetry.final_disconnect_at_ms, ...legacyDisconnects].filter(timestamp =>
     Number.isSafeInteger(timestamp) && timestamp >= Math.max(0, cutoff) && timestamp <= now
   ));
-  snapshot.work_unit.telemetry = {
-    ...(telemetry.context && Number.isSafeInteger(telemetry.context.observed_at_ms) &&
-        telemetry.context.observed_at_ms >= cutoff && telemetry.context.observed_at_ms <= now ? { context: telemetry.context } : {}),
+  const mergedTelemetry = {
+    ...(context ? { context } : {}),
     ...(samples.length ? { request_samples: samples } : {}),
     ...(disconnect >= 0 ? { final_disconnect_at_ms: disconnect } : {})
   };
+  if (Object.keys(mergedTelemetry).length) work.telemetry = mergedTelemetry;
+  else delete work.telemetry;
 }
 store("sc-current-view", null);
 const result = await tools.mcp__survey_corps_task_view__show_sc_task_view({ snapshot });
@@ -190,7 +214,7 @@ handoffs: []             # 权威交接记录；不在 UI 中逐条展示
 
 角色名称标记固定为：REQ 为 Hange、DEV 为 Eren、CR 为 Armin、QA 为 Mikasa。名称仅用于角色标记，不在任务视图中展示，不代表 subagent 名称或身份，不参与状态、交接、权限或完成门禁。视图标题仅显示 REQ、DEV、CR、QA。
 
-编排者每次构建快照时，按当前任务填写 `task_type`、实际参与的 `roles` 和 `role_selection_reason`；顶部不展示项目名、视图 ID 或 subagent 名称。MCP server 为包含 object `work_unit` 的快照自动填充 `work_unit.metrics.elapsed_ms` 和选中角色的 `role_details.<role>.metrics.elapsed_ms`，使用当前服务会话的单调时钟。任务耗时累计各角色活动时段的并集，不能把并行角色数字相加作为任务总量；角色耗时分别累计。计时只认所选角色自身 `status=running`，也不根据 `dev_in_progress` 等任务总状态推断角色运行；显式等待用户、暂停、等待、全局 blocked、测试通过、完成、失败或取消状态会停止全部计时；cr_blocked、qa_failed、qa_conditional 下若有显式 `running` 角色，仍累计返修耗时，无 `running` 角色则不累计，其他未知状态不自行推断活动角色。首次观测的任务或角色可以用非负安全整数 `elapsed_ms` 作实测基线，未提供时从 0 开始；服务入口按 Schema 拒绝非法指标值；后续回传值不覆盖服务端累计值，避免重复累计。旧累计 `total_tokens` 仅兼容透传。视图不得自行计时、推算耗时；上下文用量与本会话请求重试情况读取本任务的 `telemetry`。`project_mcps` 只填写已在当前项目生效的 MCP 名称（例如 `codegraph`）：必须同时具备当前项目已初始化的证据和当前会话工具可用性，缺任一项都不填写；不填写地址、参数、密钥或未经确认的候选项。名称会转为小写，且仅接受字母开头、由字母、数字、`.`、`_`、`-` 组成的 1–64 字符标识。有效值在左上角以默认折叠的“项目 MCP”展示，无值时完全隐藏，视图不得读取或推断本机宿主配置。参与角色只展示 `work_unit.roles` 中规范化、去重后的 req/dev/cr/qa，未提供有效角色时显示“尚未选择”，不根据状态猜测参与链。任务上下文中的 `scope`、`acceptance`、`environment` 保留在权威快照中但不在 UI 展示。主流程仍止于 QA 卡，任务总结只读组织现有字段，最多展示三组：`summary` 为“结果”短段落、`verified_scope` 为“已验证”列表、`unverified_scope` 与 `risks` 为“注意事项”列表（分别保留“未验证：”“风险：”前缀）。`summary` 只接受字符串；三个列表字段只接受字符串数组；任务总结不消费 `next_action`，该字段仍保留在权威快照及工作流中。字符串去首尾空白，非法类型和空白项不展示，无内容分组不占位，字段缺省不推断为通过或无风险；全部为空时正文留白，保留“任务总结”标题和容器；不从角色摘要推造结果。完成快照由编排者填写真实 `work_unit.summary` 与验证范围，兼容旧快照缺失字段；用户明确填写的字面“暂无总结”仍按有效内容保留。旧 `summary` 单字符串保持可读，不解析 Markdown 或自动改写；详情与总结分组复用现有 section，以轻量独立边框包住标题和段落/列表，纵向排列，不增加包装、折叠或动画。总结不是额外角色或完成门禁。任务达到既有耗时结束态（成功完成、测试通过、失败、取消或跳过）或显式 `work_unit.execution_finished=true` 且所有选中角色均无精确 `status=running` 时，桌面右侧默认展示“任务总结”；总结期间悬停或聚焦角色不能替换任务结论。未标记 `execution_finished` 的进行中、暂停、等待、阻断、待用户确认状态，以及任何仍有运行角色的快照，均不展示任务总结，视图不再保留底部独立总结框。窄屏仅在上述结束条件成立时显示同一个详情区域中的总结，角色详情仍在原卡片中内联展开，悬停或聚焦角色不替换窄屏总结。缺少 `summary` 时仅以当前状态作为结论，不推断通过或无风险。总结与角色详情共用自然尺寸保留区，切换不压缩展开空间；文本一律经 textContent 输出。横向归属线保留移动亮条，不显示箭头尖，竖向流转箭头不变；角色边框呼吸、横线亮条和进行中文字流光共用 1.8 秒 CSS 周期，缓动和相位不强制同步，减少动态偏好仍禁用全部动画。
+编排者每次构建快照时，按当前任务填写 `task_type`、实际参与的 `roles` 和 `role_selection_reason`；顶部不展示项目名、视图 ID 或 subagent 名称。MCP server 为包含 object `work_unit` 的快照自动填充 `work_unit.metrics.elapsed_ms` 和选中角色的 `role_details.<role>.metrics.elapsed_ms`，使用当前服务会话的单调时钟。任务耗时累计各角色活动时段的并集，不能把并行角色数字相加作为任务总量；角色耗时分别累计。计时只认所选角色自身 `status=running`，也不根据 `dev_in_progress` 等任务总状态推断角色运行；显式等待用户、暂停、等待、全局 blocked、测试通过、完成、失败或取消状态会停止全部计时；cr_blocked、qa_failed、qa_conditional 下若有显式 `running` 角色，仍累计返修耗时，无 `running` 角色则不累计，其他未知状态不自行推断活动角色。首次观测的任务或角色可以用非负安全整数 `elapsed_ms` 作实测基线，未提供时从 0 开始；服务入口按 Schema 拒绝非法指标值；后续回传值不覆盖服务端累计值，避免重复累计。旧累计 `total_tokens` 仅兼容透传。视图不得自行计时、推算耗时；上下文用量与本会话请求重试情况读取本任务的 `telemetry`。`project_mcps` 只填写已在当前项目生效的 MCP 名称（例如 `codegraph`）：必须同时具备当前项目已初始化的证据和当前会话工具可用性，缺任一项都不填写；不填写地址、参数、密钥或未经确认的候选项。名称会转为小写，且仅接受字母开头、由字母、数字、`.`、`_`、`-` 组成的 1–64 字符标识。有效值在左上角以默认折叠的“项目 MCP”展示，无值时完全隐藏，视图不得读取或推断本机宿主配置。参与角色只展示 `work_unit.roles` 中规范化、去重后的 req/dev/cr/qa，未提供有效角色时显示“尚未选择”，不根据状态猜测参与链。任务上下文中的 `scope`、`acceptance`、`environment` 保留在权威快照中但不在 UI 展示。主流程仍止于 QA 卡，任务总结只读组织现有字段，最多展示三组：`summary` 为“结果”短段落、`verified_scope` 为“已验证”列表、`unverified_scope` 与 `risks` 为“注意事项”列表（分别保留“未验证：”“风险：”前缀）。`summary` 只接受字符串；三个列表字段只接受字符串数组；任务总结不消费 `next_action`，该字段仍保留在权威快照及工作流中。字符串去首尾空白，非法类型和空白项不展示，无内容分组不占位，字段缺省不推断为通过或无风险；全部为空时正文留白，保留“任务总结”标题和容器；不从角色摘要推造结果。完成快照由编排者填写真实 `work_unit.summary` 与验证范围，兼容旧快照缺失字段；用户明确填写的字面“暂无总结”仍按有效内容保留。旧 `summary` 单字符串保持可读，不解析 Markdown 或自动改写；详情与总结分组复用现有 section，以轻量独立边框包住标题和段落/列表，纵向排列，不增加包装、折叠或动画。总结不是额外角色或完成门禁。任务达到既有耗时结束态（成功完成、测试通过、失败、取消或跳过）或显式 `work_unit.execution_finished=true` 且所有选中角色均无精确 `status=running` 时，桌面右侧默认展示“任务总结”。点击角色卡或按 Enter、空格可选中角色并查看右侧详情。按右方向键可选中角色并进入右侧详情。悬停或聚焦角色不改变当前显示，再次激活已选角色可返回总结。同一任务刷新保留仍有效的选择，换任务或进出结束态时清除选择。未标记 `execution_finished` 的进行中、暂停、等待、阻断、待用户确认状态，以及任何仍有运行角色的快照，均不展示任务总结，视图不再保留底部独立总结框。窄屏在上述结束条件成立时持续显示同一个详情区域中的总结，角色详情仍在原卡片中内联展开。缺少 `summary` 时仅以当前状态作为结论，不推断通过或无风险。总结与角色详情共用自然尺寸保留区，保留区按当前显示内容调整；文本一律经 textContent 输出。横向归属线保留移动亮条，不显示箭头尖，竖向流转箭头不变；角色边框呼吸、横线亮条和进行中文字流光共用 1.8 秒 CSS 周期，缓动和相位不强制同步，减少动态偏好仍禁用全部动画。
 
 耗时在角色启动、状态变化与空参数恢复视图时结算，不使用页面定时器或轮询；必须及时发送暂停和结束快照，服务端无法知道未上报的状态变化。相同 `view_id` 在当前服务会话中恢复不会重置，最多保留 128 个计时记录；达到上限后明确拒绝新任务，不静默淘汰旧记录。记录只存内存，服务重启后不能恢复未保存的历史时段，只能从重新提供的实测基线或 0 开始。无 object `work_unit` 的纯视图快照保持原样，不生成新计时记录；但同一 `view_id` 的显式停止状态仍会结算并暂停已有计时，纯快照不启动或恢复计时。
 
@@ -206,7 +230,7 @@ handoffs: []             # 权威交接记录；不在 UI 中逐条展示
 
 ## 何时启动
 
-每当本轮执行结束时，编排者设置 `work_unit.execution_finished=true` 并先停止所有选中角色；该标记只表示本轮收尾，不代表工作流成功或满足完成门禁，恢复执行前清除。视图在该标记或既有终态下展示右侧任务总结，角色悬停和焦点不能覆盖结论；`work_unit.summary` 缺失时以准确的当前状态作为结果，不推断通过、已完成或无风险。该字段不改变任务状态、角色状态、计时终态或交接门禁。
+每当本轮执行结束时，编排者设置 `work_unit.execution_finished=true` 并先停止所有选中角色；该标记只表示本轮收尾，不代表工作流成功或满足完成门禁，恢复执行前清除。视图在该标记或既有终态下默认展示任务总结。桌面端可显式激活角色卡查看详情，单纯悬停或移动焦点不会切换面板。`work_unit.summary` 缺失时以准确的当前状态作为结果，不推断通过、已完成或无风险。该字段不改变任务状态、角色状态、计时终态或交接门禁。
 
 - 用户未明确启动 `sc` 时，任务需要两个及以上角色、明确交接、公共契约评估或风险升级才启动。
 - 用户未明确启动 `sc` 且任务只需单个角色时，直接使用对应 Skill，不启动调查兵团。
