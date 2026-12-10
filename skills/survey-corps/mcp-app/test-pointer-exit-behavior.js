@@ -283,6 +283,171 @@ async function narrowHeight(browser, zoom) {
   await page.close();
 }
 
+// SC-HOVER-002, P1: a constrained host must stay geometrically stable while a
+// role preview changes, and pending roles must not become selectable controls.
+async function constrainedHoverAndPending(browser) {
+  const pendingPayload = structuredClone(running);
+  pendingPayload.view_id = "sc-task-view:hover-pending";
+  pendingPayload.role_details.qa.status = "pending";
+  const { page, frame } = await fixture(browser, 1, 680, true, pendingPayload);
+  await page.locator("iframe").evaluate(node => {
+    node.style.height = "260px";
+    node.style.overflow = "auto";
+  });
+  const sample = () => frame.locator("body").evaluate(() => {
+    const root = document.getElementById("root");
+    const view = document.querySelector(".sc-task-view");
+    const doc = document.documentElement;
+    const panel = document.querySelector("[data-sc-role-preview]");
+    return {
+      owner: root.__scPreviewRole,
+      clicked: root.__scClickedRole || null,
+      open: [...root.querySelectorAll("details[data-sc-role][open]")].map(node => node.dataset.scRole),
+      view: [view.getBoundingClientRect().width, view.getBoundingClientRect().height],
+      panel: [panel.getBoundingClientRect().width, panel.getBoundingClientRect().height],
+      panelVisibility: getComputedStyle(panel).visibility,
+      pendingSummary: (() => {
+        const summary = root.querySelector("[data-sc-role=qa] > summary");
+        return { ariaDisabled: summary.getAttribute("aria-disabled"), tabIndex: summary.tabIndex };
+      })(),
+      document: [doc.scrollWidth, doc.clientWidth, doc.scrollHeight, doc.clientHeight],
+      body: [document.body.scrollWidth, document.body.clientWidth, document.body.scrollHeight, document.body.clientHeight],
+    };
+  });
+  const before = await sample();
+  await frame.locator("[data-sc-role=cr] > summary").hover();
+  await page.waitForTimeout(60);
+  const hovered = await sample();
+  assert.equal(hovered.owner, "cr", "hovering a running role selects its preview");
+  assert.equal(hovered.clicked, null, "hover does not create a click selection");
+  assert.equal(hovered.document[0], hovered.document[1], "running-role hover has no horizontal document overflow");
+  assert.equal(hovered.body[0], hovered.body[1], "running-role hover has no horizontal body overflow");
+  assert.equal(hovered.view[0], before.view[0], "running-role hover preserves view width");
+  await frame.locator("[data-sc-role=cr] > summary").click();
+  await page.waitForTimeout(40);
+  const selected = await sample();
+  assert.equal(selected.clicked, "cr", "started role click selects its detail");
+  await frame.locator("[data-sc-role=qa] > summary").hover();
+  await page.waitForTimeout(40);
+  const pendingHover = await sample();
+  assert.equal(pendingHover.owner, selected.owner, "pending role does not replace the current detail preview");
+  assert.notEqual(pendingHover.owner, "qa", "pending role does not become a detail preview target");
+  assert.equal(pendingHover.panelVisibility, "hidden", "pending role hover hides the empty task information frame");
+  assert.deepEqual(pendingHover.panel, selected.panel, "hiding pending preview preserves the panel's reserved layout space");
+  assert.equal(pendingHover.clicked, "cr", "pending hover preserves the started-role selection");
+  assert.deepEqual(pendingHover.pendingSummary, { ariaDisabled: "true", tabIndex: -1 }, "pending summary is disabled and excluded from sequential tab order");
+  await frame.locator("[data-sc-role=cr] > summary").focus();
+  await page.keyboard.press("Tab");
+  const tabFocus = await frame.locator("body").evaluate(() => ({
+    leftStartedSummary: document.activeElement !== document.querySelector("[data-sc-role=cr] > summary"),
+    skippedPendingSummary: document.activeElement !== document.querySelector("[data-sc-role=qa] > summary"),
+  }));
+  assert.deepEqual(tabFocus, { leftStartedSummary: true, skippedPendingSummary: true }, "sequential Tab leaves the started summary without focusing the pending summary");
+  await frame.locator("[data-sc-role=qa] > summary .sc-task-view__role-name").hover();
+  assert.equal((await sample()).panelVisibility, "hidden", "moving within the pending card keeps the empty frame hidden");
+
+  const iframeBox = await page.locator("iframe").boundingBox();
+  const pendingConnector = await frame.locator("[data-sc-role=qa]").evaluate(node => {
+    const rect = node.previousElementSibling.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  });
+  await page.mouse.move(iframeBox.x + pendingConnector.x, iframeBox.y + pendingConnector.y, { steps: 4 });
+  await page.waitForTimeout(40);
+  const workspaceGapRestored = await sample();
+  assert.equal(workspaceGapRestored.panelVisibility, "visible", "leaving pending card for workspace gap restores the detail frame");
+  assert.equal(workspaceGapRestored.owner, "cr", "workspace gap restores the current started-role detail");
+
+  await frame.locator("[data-sc-role=qa] > summary").hover();
+  const reservedPreview = await frame.locator("[data-sc-role-preview]").evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    const viewport = { left: 0, top: 0, right: document.documentElement.clientWidth, bottom: document.documentElement.clientHeight };
+    const intersection = {
+      left: Math.max(rect.left, viewport.left),
+      top: Math.max(rect.top, viewport.top),
+      right: Math.min(rect.right, viewport.right),
+      bottom: Math.min(rect.bottom, viewport.bottom),
+    };
+    const x = (intersection.left + intersection.right) / 2;
+    const y = (intersection.top + intersection.bottom) / 2;
+    const hitRole = document.elementFromPoint(x, y)?.closest("[data-sc-role]")?.dataset.scRole || null;
+    return { x, y, viewport, intersection, hitRole };
+  });
+  assert.ok(reservedPreview.intersection.left < reservedPreview.intersection.right, "the preview overlaps the iframe viewport horizontally");
+  assert.ok(reservedPreview.intersection.top < reservedPreview.intersection.bottom, "the preview overlaps the iframe viewport vertically");
+  assert.ok(reservedPreview.x >= reservedPreview.viewport.left && reservedPreview.x < reservedPreview.viewport.right, "the preview target stays inside the iframe viewport horizontally");
+  assert.ok(reservedPreview.y >= reservedPreview.viewport.top && reservedPreview.y < reservedPreview.viewport.bottom, "the preview target stays inside the iframe viewport vertically");
+  assert.equal(reservedPreview.hitRole, null, "the hidden preview target does not hit a role card");
+  await frame.locator("body").evaluate(() => {
+    window.lastPointerMove = null;
+    document.addEventListener("pointermove", event => { window.lastPointerMove = { x: event.clientX, y: event.clientY }; }, true);
+  });
+  await page.mouse.move(iframeBox.x + reservedPreview.x, iframeBox.y + reservedPreview.y, { steps: 4 });
+  await page.waitForTimeout(40);
+  const pointerLanding = await frame.locator("body").evaluate(() => window.lastPointerMove);
+  assert.ok(pointerLanding, "the pointer move reaches the iframe document");
+  assert.ok(Math.abs(pointerLanding.x - reservedPreview.x) < 1 && Math.abs(pointerLanding.y - reservedPreview.y) < 1, "the pointer stays inside the iframe at the reserved preview target");
+  const previewAreaRestored = await sample();
+  assert.equal(previewAreaRestored.panelVisibility, "visible", "moving over the reserved preview area restores the detail frame");
+  assert.equal(previewAreaRestored.owner, "cr", "reserved preview area restores the current started-role detail");
+
+  await frame.locator("[data-sc-role=qa] > summary").hover();
+  await frame.locator("[data-sc-role=cr] > summary").hover();
+  await page.waitForTimeout(40);
+  const nextRoleTakesOver = await sample();
+  assert.equal(nextRoleTakesOver.panelVisibility, "visible", "moving from pending to a started role restores the detail frame");
+  assert.equal(nextRoleTakesOver.owner, "cr", "the started role takes over preview after pending hover");
+
+  await frame.locator("[data-sc-role=qa] > summary").click();
+  await page.waitForTimeout(40);
+  const pendingClick = await sample();
+  assert.equal(pendingClick.clicked, "cr", "pending click cannot replace the started-role selection");
+  assert.deepEqual(pendingClick.open, selected.open, "pending click cannot toggle a role details panel");
+  await frame.locator("[data-sc-role=qa] > summary").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  const pendingKeyboard = await sample();
+  assert.equal(pendingKeyboard.clicked, "cr", "pending Enter and Space cannot select the role");
+  assert.deepEqual(pendingKeyboard.open, selected.open, "pending Enter and Space cannot toggle details");
+  await frame.locator("[data-sc-role=cr] > summary").hover();
+  const restoredPreview = await sample();
+  assert.equal(restoredPreview.panelVisibility, "visible", "hovering a started role restores its detail frame");
+  assert.equal(restoredPreview.owner, "cr", "started role remains a valid detail preview");
+  assert.equal(await frame.locator("body").evaluate(() => {
+    const panel = document.querySelector("[data-sc-role-preview]");
+    const body = document.querySelector("[data-sc-preview-body]");
+    return panel.checkVisibility({ visibilityProperty: true }) && body.checkVisibility({ visibilityProperty: true });
+  }), true, "started-role preview and its detail body are visible before pending ArrowRight");
+  await frame.locator("[data-sc-role=qa] > summary").focus();
+  const beforePendingArrowRight = await sample();
+  await page.keyboard.press("ArrowRight");
+  const afterPendingArrowRight = await sample();
+  assert.equal(afterPendingArrowRight.clicked, beforePendingArrowRight.clicked, "pending ArrowRight cannot change the selected role");
+  assert.deepEqual(afterPendingArrowRight.open, beforePendingArrowRight.open, "pending ArrowRight cannot change expanded role details");
+  assert.equal(await frame.locator("body").evaluate(() => document.querySelector("[data-sc-role-preview]").contains(document.activeElement)), false, "pending ArrowRight cannot move focus into preview details");
+
+  const startedConnector = await frame.locator("[data-sc-role=qa]").evaluate(node => {
+    const rect = node.previousElementSibling.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  });
+  await page.mouse.move(iframeBox.x + startedConnector.x, iframeBox.y + startedConnector.y, { steps: 4 });
+  await page.waitForTimeout(40);
+  const startedRoleAcrossGap = await sample();
+  assert.equal(startedRoleAcrossGap.panelVisibility, "visible", "started-role hover remains visible across the workspace gap");
+  assert.equal(startedRoleAcrossGap.owner, "cr", "workspace gap preserves the started-role preview owner");
+
+  await frame.locator("[data-sc-role=qa] > summary").hover();
+  await page.waitForTimeout(40);
+  const pendingHoverAgain = await sample();
+  assert.equal(pendingHoverAgain.panelVisibility, "hidden", "pending hover hides the empty task information frame again");
+  await page.mouse.move(1100, 10, { steps: 5 });
+  await page.waitForTimeout(40);
+  const pointerExitRestored = await sample();
+  assert.equal(pointerExitRestored.panelVisibility, "visible", "leaving the pending role restores the task information frame");
+  assert.equal(pointerExitRestored.owner, "cr", "leaving the pending role restores the current started-role detail");
+  report.constrainedHover = { before, hovered, selected, pendingHover, workspaceGapRestored, previewAreaRestored, nextRoleTakesOver, pendingClick, pendingKeyboard, restoredPreview, startedRoleAcrossGap, pendingHoverAgain, pointerExitRestored };
+  await page.close();
+}
+
 async function readingAndScroll(browser) {
   const { page, frame } = await fixture(browser, 1);
   const file = "D:/workspace/kyojin/skills/survey-corps/mcp-app/" + "long-directory/".repeat(30) + "Abc_gjpqy_中文.js";
@@ -317,6 +482,7 @@ async function readingAndScroll(browser) {
       for (const width of [960, 680]) await naturalHeight(browser, zoom, width);
       await narrowHeight(browser, zoom);
     }
+    await constrainedHoverAndPending(browser);
     await readingAndScroll(browser);
     assert.deepEqual(report.errors, []); assert.deepEqual(report.console, []);
     console.log("SC pointer and natural-height regression passed (three zooms, six-file handoff, gap, keyboard, resize, observer lifecycle, narrow layout and native scroll).");

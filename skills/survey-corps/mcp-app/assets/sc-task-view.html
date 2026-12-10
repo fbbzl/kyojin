@@ -99,6 +99,7 @@
     .sc-task-view.is-running .sc-task-view__lane-frame rect { animation:sc-lane-flow 1.2s linear infinite; }
     .sc-task-view__roles { position:relative; display:flex; flex:1; flex-direction:column; align-items:stretch; }
     .sc-task-view__role-preview { display:grid; grid-template-rows:auto auto; align-self:start; justify-self:end; width:calc(90% + 27px); min-width:0; margin-block-start:var(--preview-owner-offset,0px); padding:14px; border:2px solid var(--line); border-radius:6px; background:var(--panel); }
+    .sc-task-view__role-preview.is-pending-hover { visibility:hidden; }
     .sc-task-view__preview-content { display:grid; min-width:0; overflow-wrap:anywhere; }
     .sc-task-view__file-activity { align-self:start; box-sizing:content-box; min-width:0; height:26px; margin-bottom:10px; border:2px solid var(--line); border-radius:6px; overflow:hidden; font-size:11px; line-height:11px; }
     .sc-task-view__file-activity[aria-hidden="true"] { visibility:hidden; }
@@ -132,6 +133,7 @@
     .sc-task-view details[data-sc-role].is-active { border-color:var(--role-accent); background:var(--panel-active); animation:sc-running-pulse var(--motion-period) ease-in-out infinite; }
     .sc-task-view details[data-sc-role].is-active > * { position:relative; z-index:1; }
     .sc-task-view details[data-sc-role] > summary { position:relative; }
+    .sc-task-view details[data-sc-role].is-pending > summary { cursor:default; }
     .sc-task-view details[data-sc-role].is-click-selected > summary::before { content:""; position:absolute; z-index:3; inset:-2px; border-radius:6px; box-shadow:inset 3px 0 0 var(--active); pointer-events:none; }
     /* Clip the transient fill separately so the ownership line can extend beyond its summary. */
     .sc-task-view__role-ripple-clip { position:absolute; z-index:2; inset:0; overflow:hidden; border-radius:inherit; pointer-events:none; }
@@ -584,9 +586,12 @@
       }
       function previewRoleFor(root) {
         const selected=root.__scSelectedRoles||[];
-        if (root.__scSummaryInPreview) return selected.includes(root.__scClickedRole)?root.__scClickedRole:null;
-        if (root.querySelector("[data-sc-role-preview]").contains(document.activeElement)&&selected.includes(root.__scFocusedRole)) return root.__scFocusedRole;
-        return [root.__scHoveredRole,root.__scFocusedRole,root.__scResolvedActiveRole].find(role=>selected.includes(role))||null;
+        const canPreview=role=>selected.includes(role)&&root.__scRoleDetails?.[role]?.status!=="pending";
+        if (root.__scSummaryInPreview) return canPreview(root.__scClickedRole)?root.__scClickedRole:null;
+        const panel=root.querySelector("[data-sc-role-preview]");
+        if (panel.contains(document.activeElement)&&canPreview(root.__scFocusedRole)) return root.__scFocusedRole;
+        if (root.__scRoleDetails?.[root.__scHoveredRole]?.status==="pending") return root.__scPreviewRole;
+        return [root.__scHoveredRole,root.__scFocusedRole,root.__scResolvedActiveRole,root.__scPreviewRole].find(canPreview)||null;
       }
       function cloneRoleDetail(source) {
         const copy=source.cloneNode(true);
@@ -674,6 +679,9 @@
         panel.style.setProperty("--preview-owner-offset",owner?`${owner.offsetTop}px`:"0px");
       }
       function renderRolePreview(root,force=false,preserveFocus=true) {
+        const panel=root.querySelector("[data-sc-role-preview]");
+        const pendingHover=!root.__scSummaryInPreview&&root.__scRoleDetails?.[root.__scHoveredRole]?.status==="pending"&&!panel.contains(document.activeElement);
+        panel.classList.toggle("is-pending-hover",pendingHover);
         const role=previewRoleFor(root);
         if (!force&&role===root.__scPreviewRole) return;
         const body=root.querySelector("[data-sc-preview-body]");
@@ -681,7 +689,7 @@
         positionRolePreview(root);
         renderPreviewSize(root,copyByLocale[root.lang]);
         renderFileActivity(root,role,force&&root.__scFileActivity?.changed);
-        root.querySelector("[data-sc-role-preview]").classList.toggle("is-showing-summary",!role&&root.__scSummaryInPreview);
+        panel.classList.toggle("is-showing-summary",!role&&root.__scSummaryInPreview);
         root.querySelectorAll("[data-sc-preview-link]").forEach(link=>{ link.hidden=link.closest("[data-sc-role]").dataset.scRole!==role; });
         if (!preserveFocus&&body.contains(document.activeElement)) document.activeElement.blur();
         root.__scRolePreviewMotionCleanup?.();
@@ -709,11 +717,22 @@
         const lane=root.querySelector("[data-sc-workspace]"),preview=root.querySelector("[data-sc-role-preview]");
         const roleFrom=target=>{ const node=target?.closest?.("[data-sc-role]"); return node&&lane.contains(node)?node.dataset.scRole:preview.contains(target)?root.__scPreviewRole:null; };
         const onPointerOver=event=>{ const role=roleFrom(event.target); if (!role||role===root.__scHoveredRole) return; root.__scHoveredRole=role; renderRolePreview(root); };
-        const onPointerOut=event=>{ if (lane.contains(event.relatedTarget)) return; root.__scHoveredRole=null; renderRolePreview(root); };
+        const onPointerOut=event=>{
+          const hoveredCard=root.querySelector(`[data-sc-role="${root.__scHoveredRole}"]`);
+          const pendingHover=hoveredCard?.classList.contains("is-pending");
+          const nextRole=event.relatedTarget?.closest?.("[data-sc-role]");
+          if (lane.contains(event.relatedTarget)&&(!pendingHover||nextRole)) return;
+          root.__scHoveredRole=null;
+          renderRolePreview(root);
+        };
         const onFocusIn=event=>{ const role=roleFrom(event.target); if (!role||role===root.__scFocusedRole) return; root.__scFocusedRole=role; renderRolePreview(root); };
         const onFocusOut=event=>{ const from=roleFrom(event.target),to=roleFrom(event.relatedTarget); if (!from||from===to) return; root.__scFocusedRole=to; renderRolePreview(root); };
         const onKeyDown=event=>{
           const card=event.target.closest?.("[data-sc-role]"),summary=card?.querySelector(":scope > summary");
+          if (event.target===summary&&card.classList.contains("is-pending")&&event.key==="ArrowRight") {
+            event.preventDefault();
+            return;
+          }
           if (event.target===summary&&event.key==="ArrowRight"&&root.__scSummaryInPreview&&root.__scClickedRole!==card.dataset.scRole) summary.click();
           if (!preview.checkVisibility({visibilityProperty:true})||!root.querySelector("[data-sc-preview-body]").checkVisibility({visibilityProperty:true})) return;
           const controls=()=>[...preview.querySelectorAll("summary,button,a[href],input,select,textarea,[tabindex]")].filter(node=>node.tabIndex>=0&&node.checkVisibility({visibilityProperty:true}));
@@ -732,7 +751,7 @@
             event.preventDefault();
             owner?.focus();
           } else if (event.key==="Tab"&&!event.shiftKey&&event.target===focusable.at(-1)) {
-            const next=root.__scSelectedRoles[root.__scSelectedRoles.indexOf(root.__scPreviewRole)+1],target=next?root.querySelector(`[data-sc-role="${next}"] > summary`):null;
+            const next=root.__scSelectedRoles.slice(root.__scSelectedRoles.indexOf(root.__scPreviewRole)+1).find(role=>!root.querySelector(`[data-sc-role="${role}"]`).classList.contains("is-pending")),target=next?root.querySelector(`[data-sc-role="${next}"] > summary`):null;
             if (target) { event.preventDefault(); target.focus(); }
           }
         };
@@ -768,6 +787,7 @@
         const node=document.createElement("details"),summary=document.createElement("summary"),name=document.createElement("span"),status=document.createElement("span"),body=document.createElement("div");
         const active=role===activeRole,state=roleStatus(detail.status,locale);
         node.className=`sc-task-view__node${active?" is-active":""}`;
+        node.classList.toggle("is-pending",detail.status==="pending");
         node.open=role===openRole;
         node.dataset.scRole=role;
         if (active) node.setAttribute("aria-current","step");
@@ -783,6 +803,10 @@
         name.append(emojiBadge);
         summary.setAttribute("aria-keyshortcuts","ArrowRight");
         summary.title=copy.detailShortcut;
+        if (detail.status==="pending") {
+          summary.setAttribute("aria-disabled","true");
+          summary.tabIndex=-1;
+        }
         status.className=`sc-task-view__role-state sc-task-view__state--${state.tone}`;
         status.textContent=state.label;
         status.classList.toggle("is-status-running",active);
@@ -874,6 +898,11 @@
         const onClick=event=>{
           const summary=event.target.closest?.("details[data-sc-role] > summary");
           if (!summary||!root.contains(summary)) return;
+          if (summary.parentElement.classList.contains("is-pending")) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
           const role=summary.parentElement.dataset.scRole;
           root.__scClickedRole=root.__scSummaryInPreview&&root.__scClickedRole===role?null:role;
           root.querySelectorAll("details[data-sc-role]").forEach(node=>node.classList.toggle("is-click-selected",node.dataset.scRole===root.__scClickedRole));

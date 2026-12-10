@@ -345,7 +345,27 @@ assert.doesNotMatch(appTemplate, /按 → 进入详情，Shift\+Tab 返回角色
 assert.match(appTemplate, /setAttribute\("aria-keyshortcuts","ArrowRight"\)/, "the keyboard route must remain available to assistive technology");
 assert.match(appTemplate, /event\.key==="ArrowRight"\|\|\(event\.key==="Tab"&&!event\.shiftKey\)/, "keyboard users must have a direct route from each role card into its preview");
 assert.match(appTemplate, /event\.key==="Tab"&&event\.shiftKey&&event\.target===first/, "Shift+Tab at the first preview control must return to its owning role");
-assert.match(appTemplate, /onPointerOut=event=>\{ if \(lane\.contains\(event\.relatedTarget\)\) return;/, "pointer movement across the workspace gap must keep the preview stable");
+const pointerOutBody = appTemplate.match(/const onPointerOut=event=>\{([\s\S]*?)\r?\n        \};/)?.[1];
+assert.ok(pointerOutBody, "the role pointer-out handler must remain available for behavior checks");
+const pointerOutHarness = { window: {}, root: null, lane: { contains: target => target?.insideLane === true }, renderRolePreview: () => { pointerOutHarness.renders++; }, renders: 0 };
+const pointerOutCards = {
+  cr: { dataset: { scRole: "cr" }, classList: { contains: () => false } },
+  qa: { dataset: { scRole: "qa" }, classList: { contains: name => name === "is-pending" } },
+};
+pointerOutHarness.root = {
+  __scHoveredRole: null,
+  querySelector: selector => pointerOutCards[selector.match(/data-sc-role="([^"]+)"/)?.[1]] || null,
+};
+vm.runInNewContext(`window.pointerOut = event => {${pointerOutBody}\n};`, pointerOutHarness, { timeout: 1000 });
+const workspaceGap = { insideLane: true, closest: () => null };
+pointerOutHarness.root.__scHoveredRole = "cr";
+pointerOutHarness.window.pointerOut({ relatedTarget: workspaceGap });
+assert.equal(pointerOutHarness.root.__scHoveredRole, "cr", "a started role keeps its preview when the pointer crosses a workspace gap");
+assert.equal(pointerOutHarness.renders, 0, "crossing a workspace gap from a started role does not rerender the preview");
+pointerOutHarness.root.__scHoveredRole = "qa";
+pointerOutHarness.window.pointerOut({ relatedTarget: workspaceGap });
+assert.equal(pointerOutHarness.root.__scHoveredRole, null, "a pending role clears hover when the pointer enters a role-free workspace area");
+assert.equal(pointerOutHarness.renders, 1, "leaving a pending role for a workspace gap restores the preview");
 assert.match(appTemplate, /\.sc-task-view__role-preview, \.sc-task-view__preview-link \{ display:none; \}[^}]*details\[data-sc-role\] > \[data-sc-detail-body\] \{ display:grid; \}/, "narrow layouts must stack cards and hide the independent detail and its link");
 assert.match(appTemplate, /sc-task-view__role-preview \{[^}]*align-self:start;[^}]*justify-self:end; width:calc\(90% \+ 27px\);[^}]*margin-block-start:var\(--preview-owner-offset,0px\)/, "the preview must follow its selected role height while preserving its right edge and width");
 assert.match(appTemplate, /preview-content \.sc-task-view__detail \{[^}]*padding:20px 0;/, "desktop field frames must share the file strip width without horizontal detail padding");
