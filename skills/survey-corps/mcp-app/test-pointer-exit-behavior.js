@@ -102,58 +102,141 @@ async function fixture(browser, zoom, width = 680, reduced = false, payload = fi
   await page.locator("iframe").evaluate((node, value) => { node.style.width = value.width + "px"; node.srcdoc = '<main id="root">' + value.html + '</main>'; }, { width, html: template });
   const frame = await page.locator("iframe").contentFrame();
   await frame.locator("body").evaluate((_, value) => {
-    const NativeObserver = window.ResizeObserver;
-    window.roleObservers = { created: 0, disconnected: 0 };
-    window.ResizeObserver = class extends NativeObserver {
-      observe(target, options) {
-        if (target.matches("[data-sc-roles]")) { this.roleLane = true; roleObservers.created++; }
-        super.observe(target, options);
-      }
-      disconnect() {
-        if (this.roleLane) { roleObservers.disconnected++; this.roleLane = false; }
-        super.disconnect();
-      }
-    };
     document.documentElement.style.zoom = value.zoom;
     renderSurveyCorpsTaskView(document.getElementById("root"), value.payload);
     window.measure = () => {
       const view = document.querySelector(".sc-task-view").getBoundingClientRect();
       const panel = document.querySelector("[data-sc-role-preview]").getBoundingClientRect(), doc = document.documentElement;
-      return { owner: document.getElementById("root").__scPreviewRole, view: [view.width, view.height, view.bottom], panel: [panel.width, panel.height], scroll: [doc.scrollWidth, doc.clientWidth, doc.scrollHeight, doc.clientHeight], gutter: innerWidth - doc.clientWidth, summaryVisible: document.querySelector("[data-sc-preview-summary] .sc-task-view__summary-title").checkVisibility({ visibilityProperty: true }) };
+      const body = document.querySelector("[data-sc-preview-body]");
+      const frame = document.querySelector("[data-sc-lane-frame]").getBoundingClientRect();
+      return { owner: document.getElementById("root").__scPreviewRole, view: [view.width, view.height, view.bottom], panel: [panel.width, panel.height, panel.top, panel.bottom], frameDeltas: [panel.top - frame.top, panel.bottom - frame.bottom], scroll: [doc.scrollWidth, doc.clientWidth, doc.scrollHeight, doc.clientHeight], gutter: innerWidth - doc.clientWidth, summaryVisible: document.querySelector("[data-sc-preview-summary] .sc-task-view__summary-title").checkVisibility({ visibilityProperty: true }), roleDetailsVisible: body.checkVisibility({ visibilityProperty: true }), roleDetailsText: body.textContent };
     };
   }, { zoom, payload });
   return { page, frame };
 }
 
+async function stableSummary(frame) {
+  const sample = await frame.locator("body").evaluate(async () => {
+    const sameGeometry = (left, right) => ["view", "panel"].every(key => left[key].length === right[key].length && left[key].every((value, index) => Math.abs(value - right[key][index]) < .02));
+    let previous = measure(), stableFrames = 0;
+    for (let index = 0; index < 60; index++) {
+      await new Promise(requestAnimationFrame);
+      const current = measure();
+      stableFrames = current.owner === null && current.summaryVisible && sameGeometry(current, previous) ? stableFrames + 1 : 0;
+      if (stableFrames === 3) return { ...current, stableFrames };
+      previous = current;
+    }
+    return { ...measure(), stableFrames };
+  });
+  assert.equal(sample.owner, null, "the summary owns the preview after blur");
+  assert.equal(sample.summaryVisible, true, "the summary is visible after blur");
+  assert.equal(sample.stableFrames, 3, "summary geometry settles before pointer-exit tracing starts");
+  return sample;
+}
+
+async function naturalLayout(frame) {
+  return frame.locator("body").evaluate(() => {
+    const root = document.getElementById("root"), workspace = root.querySelector("[data-sc-workspace]"), lane = root.querySelector(".sc-task-view__role-lane"), panel = root.querySelector("[data-sc-role-preview]"), sharedFrame = root.querySelector("[data-sc-lane-frame]");
+    const inline = { workspaceAlignItems: workspace.style.alignItems, laneAlignSelf: lane.style.alignSelf, panelAlignSelf: panel.style.alignSelf };
+    workspace.style.alignItems = "start"; lane.style.alignSelf = "start"; panel.style.alignSelf = "start"; void workspace.offsetHeight;
+    const naturalLaneHeight = lane.getBoundingClientRect().height, naturalPanelHeight = panel.getBoundingClientRect().height, naturalFrameHeight = sharedFrame.getBoundingClientRect().height;
+    workspace.style.alignItems = inline.workspaceAlignItems; lane.style.alignSelf = inline.laneAlignSelf; panel.style.alignSelf = inline.panelAlignSelf; void workspace.offsetHeight;
+    const panelRect = panel.getBoundingClientRect(), frameRect = sharedFrame.getBoundingClientRect();
+    return { naturalLaneHeight, naturalPanelHeight, naturalFrameHeight, expectedSharedHeight: Math.max(naturalFrameHeight, naturalPanelHeight), sharedPanelHeight: panelRect.height, sharedFrameHeight: frameRect.height, frameDeltas: [panelRect.top - frameRect.top, panelRect.bottom - frameRect.bottom] };
+  });
+}
+
+function assertSharedNaturalHeight(sample, label) {
+  assert.ok(Math.abs(sample.sharedPanelHeight - sample.expectedSharedHeight) < 1.5, label + " uses the larger natural lane or preview height");
+  assert.ok(Math.abs(sample.sharedFrameHeight - sample.expectedSharedHeight) < 1.5, label + " sizes the role frame from the same natural maximum");
+  assert.ok(sample.frameDeltas.every(delta => Math.abs(delta) < 1.5), label + " aligns panel and role frame at both edges");
+}
+
 async function pointerExit(browser, zoom, width = 680, reduced = false) {
   const { page, frame } = await fixture(browser, zoom, width, reduced);
   assert.equal(await frame.locator('.sc-task-view__connector-file').count(), 0, "finished tasks hide delivered file labels even when history is retained");
+  let pointerBaseline = null;
   for (const role of ["dev", "cr", "qa"]) {
     await frame.locator('[data-sc-role="' + role + '"] > summary').hover();
     await page.waitForTimeout(60);
-    const height = await frame.locator("body").evaluate(() => Math.ceil(document.querySelector(".sc-task-view").getBoundingClientRect().bottom + parseFloat(getComputedStyle(document.body).marginBottom) * parseFloat(getComputedStyle(document.documentElement).zoom)));
+    let height = await frame.locator("body").evaluate(() => Math.ceil(document.querySelector(".sc-task-view").getBoundingClientRect().bottom + parseFloat(getComputedStyle(document.body).marginBottom) * parseFloat(getComputedStyle(document.documentElement).zoom)));
     await page.locator("iframe").evaluate((node, height) => node.style.height = height + "px", height);
     await page.waitForTimeout(40);
-    const before = await frame.locator("body").evaluate(() => {
-      window.trace = []; window.tracing = true;
-      function sample() { trace.push(measure()); if (tracing) requestAnimationFrame(sample); }
-      sample(); return measure();
-    });
+    const before = await stableSummary(frame);
     assert.equal(before.owner, null, "finished role hover keeps the task summary as owner");
     assert.equal(before.summaryVisible, true, "finished hover preserves the visible task summary");
-    await frame.locator('[data-sc-role="' + role + '"] > summary').focus();
-    assert.deepEqual(await frame.locator("body").evaluate(() => measure()), before, "finished keyboard focus preserves summary geometry");
+    if (width > 560) assert.ok(before.frameDeltas.every(delta => Math.abs(delta) < 1.5), "desktop finished summary aligns with the shared role-frame edges");
+    else assert.equal(before.roleDetailsVisible, false, "narrow finished layout keeps role details inline instead of in the preview");
+
+    if (width <= 560) {
+      for (const role of ["dev", "cr", "qa"]) {
+        const summary = frame.locator('[data-sc-role="' + role + '"] > summary');
+        await summary.click();
+        const selected = await frame.locator('[data-sc-role="' + role + '"] > [data-sc-detail-body]').evaluate(node => ({ visible: node.checkVisibility({ visibilityProperty: true }), text: node.textContent }));
+        assert.equal((await frame.locator("body").evaluate(() => measure())).summaryVisible, true, "narrow role selection retains the task summary");
+        assert.equal(selected.visible, true, "narrow role selection exposes inline details");
+        assert.match(selected.text, new RegExp(role === "dev" ? "总结紧凑" : role === "cr" ? "最终实现" : "320/960"), "narrow role selection shows the matching detail");
+        await frame.locator("body").evaluate(() => document.activeElement.blur());
+        await stableSummary(frame);
+      }
+      height = await frame.locator("body").evaluate(() => Math.ceil(document.querySelector(".sc-task-view").getBoundingClientRect().bottom + parseFloat(getComputedStyle(document.body).marginBottom) * parseFloat(getComputedStyle(document.documentElement).zoom)));
+      await page.locator("iframe").evaluate((node, height) => node.style.height = height + "px", height);
+      await page.waitForTimeout(40);
+      pointerBaseline = await stableSummary(frame);
+      await frame.locator("body").evaluate(() => {
+        window.trace = []; window.tracing = true;
+        function sample() { trace.push(measure()); if (tracing) requestAnimationFrame(sample); }
+        sample();
+      });
+      await page.mouse.move(1100, 10, { steps: 5 });
+      await page.waitForTimeout(100);
+      const frames = await frame.locator("body").evaluate(() => { tracing = false; return trace; });
+      const item = { zoom, width, reduced, iframeHeight: height, before: pointerBaseline, frames };
+      report.cases.push(item);
+      assert.ok(frames.length >= 3, "capture stable pointer-exit frames on narrow layout");
+      for (const current of [pointerBaseline, ...frames]) {
+        assert.equal(current.scroll[0], current.scroll[1], "narrow layout has no horizontal overflow");
+        assert.equal(current.scroll[2], current.scroll[3], "narrow pointer exit has no vertical overflow");
+        for (const key of ["view", "panel"]) current[key].forEach((value, index) => assert.ok(Math.abs(value - pointerBaseline[key][index]) < .02, "narrow summary exit preserves " + key + " geometry"));
+      }
+      assert.equal(frames.at(-1).summaryVisible, true, "narrow pointer exit keeps the task summary visible");
+      break;
+    }
+
+    await frame.locator('[data-sc-role="' + role + '"] > summary').click();
+    const selected = await frame.locator("body").evaluate(() => measure());
+    assert.equal(selected.owner, role, "finished role click selects that role's task details");
+    assert.equal(selected.summaryVisible, false, "selected finished role temporarily replaces the task summary");
+    assert.equal(selected.roleDetailsVisible, true, "selected finished role details are visible");
+    assert.match(selected.roleDetailsText, new RegExp(role === "dev" ? "总结紧凑" : role === "cr" ? "最终实现" : "320/960"), "selected finished role renders its own task information");
+    assert.ok(selected.frameDeltas.every(delta => Math.abs(delta) < 1.5), "selected role details align with the shared role-frame edges");
     await frame.locator("body").evaluate(() => document.activeElement.blur());
+    const restored = await stableSummary(frame);
+    assert.deepEqual(restored.panel, before.panel, "finished role blur preserves the shared panel geometry");
+    assert.ok(restored.frameDeltas.every(delta => Math.abs(delta) < 1.5), "restored summary stays aligned with the shared role-frame edges");
+    await frame.locator('[data-sc-role="' + role + '"] > summary').focus();
+    const focused = await frame.locator("body").evaluate(() => measure());
+    assert.equal(focused.owner, null, "finished keyboard focus keeps the task summary as owner");
+    assert.deepEqual(focused.panel, before.panel, "finished keyboard focus preserves summary geometry");
+    await frame.locator("body").evaluate(() => document.activeElement.blur());
+    pointerBaseline = await stableSummary(frame);
+    if (!pointerBaseline) throw new Error("Stable pointer-exit baseline was not measured.");
+    if (width > 560) assertSharedNaturalHeight(await naturalLayout(frame), "finished task summary");
+    await frame.locator("body").evaluate(() => {
+      window.trace = []; window.tracing = true;
+      function sample() { trace.push(measure()); if (tracing) requestAnimationFrame(sample); }
+      sample();
+    });
     await page.mouse.move(1100, 10, { steps: 5 });
     await page.waitForTimeout(100);
     const frames = await frame.locator("body").evaluate(() => { tracing = false; return trace; });
-    const item = { zoom, width, reduced, role, iframeHeight: height, before, frames };
+    const item = { zoom, width, reduced, role, iframeHeight: height, before: pointerBaseline, frames };
     report.cases.push(item);
     assert.ok(frames.length >= 3, "capture real animation frames during iframe exit");
-    for (const current of [before, ...frames]) {
+    for (const current of [pointerBaseline, ...frames]) {
       assert.equal(current.scroll[0], current.scroll[1], "no horizontal overflow");
       assert.equal(current.scroll[2], current.scroll[3], "pointer exit must not introduce vertical overflow");
-      for (const key of ["view", "panel"]) current[key].forEach((value, index) => assert.ok(Math.abs(value - before[key][index]) < .02, role + " exit preserves " + key + " geometry"));
+      for (const key of ["view", "panel"]) current[key].forEach((value, index) => assert.ok(Math.abs(value - pointerBaseline[key][index]) < .02, role + " stable summary exit preserves " + key + " geometry"));
     }
     assert.equal(frames.at(-1).summaryVisible, true, "pointer outside iframe returns to visible task summary");
   }
@@ -172,32 +255,30 @@ const running = {
 };
 
 async function heightSample(frame) {
-  return frame.locator("body").evaluate(() => {
+  const sample = await frame.locator("body").evaluate(() => {
     const root = document.getElementById("root"), owner = root.__scPreviewRole;
     const box = selector => root.querySelector(selector).getBoundingClientRect();
     const panel = box("[data-sc-role-preview]"), lane = box(".sc-task-view__role-lane");
-    const card = box('[data-sc-role="' + owner + '"]');
-    const link = box("[data-sc-preview-link]:not([hidden])"), fields = [...root.querySelectorAll("[data-sc-preview-body] .sc-task-view__detail-field")];
+    const link = box("[data-sc-preview-link]:not([hidden])");
     const connector = box(".sc-task-view__connector"), labels = box(".sc-task-view__connector-files");
     return {
       owner, lane: lane.height, panel: panel.height, width: panel.width,
-      ownerDelta: panel.top - card.top, linkDelta: link.right - panel.left,
+      frameTopDelta: panel.top - box("[data-sc-lane-frame]").top,
+      frameBottomDelta: panel.bottom - box("[data-sc-lane-frame]").bottom, linkDelta: link.right - panel.left,
       linkInside: link.top >= panel.top && link.bottom <= panel.bottom,
-      laneEnd: lane.bottom - box("[data-sc-role=qa]").bottom,
       connectorExtra: connector.height - labels.height,
-      tail: panel.bottom - fields.at(-1).getBoundingClientRect().bottom,
       fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-      observers: { ...roleObservers },
     };
   });
+  return { ...sample, ...await naturalLayout(frame) };
 }
 
 function assertNatural(sample, zoom) {
-  assert.ok(Math.abs(sample.laneEnd) < 1.5, "the role frame ends at the final card");
   assert.ok(sample.connectorExtra <= 40 * zoom, "file connector retains only its natural stems and padding");
-  assert.ok(Math.abs(sample.ownerDelta) < 1.5, "the detail top follows its owner in layout coordinates");
+  assert.ok(Math.abs(sample.frameTopDelta) < 1.5, "the detail panel top aligns with the shared role frame");
+  assert.ok(Math.abs(sample.frameBottomDelta) < 1.5, "the detail panel bottom aligns with the shared role frame");
   assert.ok(Math.abs(sample.linkDelta) < 1.5 && sample.linkInside, "the ownership line meets the current panel");
-  assert.ok(sample.tail <= 50 * zoom, "current detail has no height reserved for other roles");
+  assertSharedNaturalHeight(sample, "the selected role detail");
   assert.equal(sample.fits, true, "current detail does not overflow horizontally");
 }
 
@@ -207,11 +288,13 @@ async function naturalHeight(browser, zoom, width) {
   const short = await heightSample(frame);
   assert.equal(await frame.locator(".sc-task-view__connector-file").count(), 6);
   assert.equal(short.owner, "qa"); assertNatural(short, zoom);
+  assert.ok(short.naturalFrameHeight > short.naturalPanelHeight, "short right detail lets the taller role frame determine the shared height");
   await frame.locator("[data-sc-role=cr] > summary").hover();
   const long = await heightSample(frame);
   assert.equal(long.owner, "cr"); assertNatural(long, zoom);
+  assert.ok(long.naturalPanelHeight > long.naturalFrameHeight, "long right detail determines the shared height");
   assert.ok(long.panel > short.panel + 100 * zoom, "long details expand only their own preview");
-  assert.ok(Math.abs(long.lane - short.lane) < 1.5, "detail changes do not expand the role chain");
+  assert.ok(Math.abs(long.naturalLaneHeight - short.naturalLaneHeight) < 1.5, "detail changes do not expand the natural role chain height");
   await frame.locator("[data-sc-role=qa] > summary").hover();
   const restored = await heightSample(frame);
   assert.equal(restored.owner, "qa"); assertNatural(restored, zoom);
@@ -244,7 +327,7 @@ async function crossPreviewGap(page, frame) {
   assert.equal((await heightSample(frame)).owner, "qa", "iframe exit restores the active role");
 }
 
-// SC-HEIGHT-002, P1: actual iframe resize and observer lifecycle cannot leave the panel detached.
+// SC-HEIGHT-002, P1: iframe resize, rerender and root reattachment cannot leave the panel detached.
 async function resizeAndLifecycle(page, frame, width, zoom) {
   await page.locator("iframe").evaluate((node, width) => node.style.width = width + "px", width === 960 ? 590 : 960);
   await page.waitForTimeout(80);
@@ -253,19 +336,9 @@ async function resizeAndLifecycle(page, frame, width, zoom) {
     renderSurveyCorpsTaskView(document.getElementById("root"), payload);
     renderSurveyCorpsTaskView(document.getElementById("root"), payload);
   }, running);
-  assert.deepEqual((await heightSample(frame)).observers, { created: 1, disconnected: 0 }, "refresh reuses one role observer");
+  assertNatural(await heightSample(frame), zoom);
   await frame.locator("body").evaluate(() => { window.detachedRoot = document.getElementById("root"); detachedRoot.remove(); });
-  const disconnected = await frame.locator("body").evaluate(() => new Promise(resolve => {
-    let frames = 0;
-    function sample() {
-      if (roleObservers.disconnected === 1 || frames++ >= 120) resolve(roleObservers.disconnected);
-      else requestAnimationFrame(sample);
-    }
-    sample();
-  }));
-  assert.equal(disconnected, 1, "removing the root disconnects its observer");
   await frame.locator("body").evaluate((_, payload) => { document.body.append(detachedRoot); renderSurveyCorpsTaskView(detachedRoot, payload); }, running);
-  assert.deepEqual((await heightSample(frame)).observers, { created: 2, disconnected: 1 }, "reattachment binds one fresh observer");
   assertNatural(await heightSample(frame), zoom);
   return resized;
 }
@@ -485,7 +558,7 @@ async function readingAndScroll(browser) {
     await constrainedHoverAndPending(browser);
     await readingAndScroll(browser);
     assert.deepEqual(report.errors, []); assert.deepEqual(report.console, []);
-    console.log("SC pointer and natural-height regression passed (three zooms, six-file handoff, gap, keyboard, resize, observer lifecycle, narrow layout and native scroll).");
+    console.log("SC pointer and natural-height regression passed (three zooms, six-file handoff, gap, keyboard, resize, rerender, narrow layout and native scroll).");
   } finally {
     fs.writeFileSync(path.join(evidence, "result.json"), JSON.stringify(report, null, 2));
     console.log("Browser evidence retained: " + evidence);

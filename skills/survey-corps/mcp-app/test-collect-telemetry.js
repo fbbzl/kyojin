@@ -1,7 +1,10 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { collectRollout, readRequestSamples } = require("./collect-telemetry");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { collectRollout, collectRolloutFile, collectTelemetry, readRequestSamples } = require("./collect-telemetry");
 
 const threadId = "11111111-1111-1111-1111-111111111111";
 const otherThread = "22222222-2222-2222-2222-222222222222";
@@ -23,6 +26,31 @@ assert.equal(collectRollout(records(session(threadId), session(otherThread), usa
 const child = { type: "session_meta", payload: { id: threadId, source: { subagent: {} }, thread_source: "subagent" } };
 assert.equal(collectRollout(records(child, usage), threadId), undefined);
 assert.deepEqual(collectRollout(Buffer.concat([records(session(threadId), usage), Buffer.from('{"timestamp":')]), threadId), expectedContext);
+
+const largeFiller = Buffer.from(JSON.stringify({ type: "noop", value: "x".repeat(65400) }) + "\n");
+const largeRollout = Buffer.concat([
+  records(session(threadId)),
+  ...Array.from({ length: 520 }, () => largeFiller),
+  records(usage),
+  Buffer.from('{"timestamp":'),
+]);
+assert.ok(largeRollout.length > 32 * 1024 * 1024, "the streaming fixture must exceed the old rollout size cap");
+let readPosition = 0;
+const originalReadSync = fs.readSync;
+fs.readSync = (_handle, buffer, offset, length, position) => {
+  const start = position ?? readPosition;
+  const count = Math.min(length, largeRollout.length - start);
+  if (count <= 0) return 0;
+  largeRollout.copy(buffer, offset, start, start + count);
+  readPosition = start + count;
+  return count;
+};
+try {
+  assert.deepEqual(collectRolloutFile(1, largeRollout.length, threadId), expectedContext,
+    "streaming collection must preserve the latest context in a rollout larger than 32 MiB");
+} finally {
+  fs.readSync = originalReadSync;
+}
 
 const { DatabaseSync } = require("node:sqlite");
 const db = new DatabaseSync(":memory:");
@@ -88,5 +116,43 @@ try {
     "keep only the ten most recent completed requests");
 } finally {
   db.close();
+}
+
+const telemetryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sc-telemetry-large-rollout-"));
+try {
+  const now = Date.now();
+  const [year, month, day] = new Date(now).toISOString().slice(0, 10).split("-");
+  const sessionDirectory = path.join(telemetryRoot, "sessions", year, month, day);
+  fs.mkdirSync(sessionDirectory, { recursive: true });
+  const recentUsage = { ...usage, timestamp: new Date(now).toISOString() };
+  const rollout = Buffer.concat([
+    records(session(threadId)),
+    ...Array.from({ length: 520 }, () => largeFiller),
+    records(recentUsage),
+    Buffer.from('{"timestamp":'),
+  ]);
+  fs.writeFileSync(path.join(sessionDirectory, `rollout-large-${threadId}.jsonl`), rollout);
+
+  const database = new DatabaseSync(path.join(telemetryRoot, "logs_2.sqlite"));
+  try {
+    database.exec("CREATE TABLE logs(id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, level TEXT, target TEXT, module_path TEXT, thread_id TEXT, feedback_log_body TEXT)");
+    const turnId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    const marker = `turn{span=1 turn.id=\"${turnId}\"}: post sampling token usage turn_id=${turnId} total_usage_tokens=100 model_needs_follow_up=false`;
+    database.prepare("INSERT INTO logs(ts,ts_nanos,level,target,module_path,thread_id,feedback_log_body) VALUES (?,?,?,?,?,?,?)")
+      .run(Math.floor(now / 1000), (now % 1000) * 1000000, "TRACE", "codex_core::session::turn", "codex_core::session::turn", threadId, marker);
+  } finally {
+    database.close();
+  }
+
+  const telemetry = collectTelemetry(threadId, telemetryRoot);
+  assert.deepEqual(telemetry.context, {
+    input_tokens: 82,
+    window_tokens: 100,
+    observed_at_ms: now,
+  }, "large rollout collection must return a recent context observation");
+  assert.deepEqual(telemetry.request_samples, [{ observed_at_ms: now, retried: false }],
+    "large rollout collection must continue through to recent request samples");
+} finally {
+  fs.rmSync(telemetryRoot, { recursive: true, force: true });
 }
 console.log("Request sampler isolates turn retries, aggregates one retry flag per completion, and keeps bounded window samples.");

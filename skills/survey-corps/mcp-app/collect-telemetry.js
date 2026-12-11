@@ -4,7 +4,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const MAX_ROLLOUT_BYTES = 32 * 1024 * 1024;
+const ROLLOUT_READ_CHUNK_BYTES = 64 * 1024;
+const MAX_ROLLOUT_LINE_BYTES = 8 * 1024 * 1024;
 const MAX_DIRECTORY_ENTRIES = 8192;
 const REQUEST_WINDOW_MS = 3600000;
 const MAX_REQUEST_LOGS = 512;
@@ -53,28 +54,74 @@ function isMainRollout(record, threadId) {
     typeof meta.source === "string" && meta.source !== "subagent";
 }
 
+function createRolloutCollector(threadId) {
+  let headerSeen = false;
+  let context;
+  let contextInvalidated = false;
+  return {
+    consume(line) {
+      const text = line.toString("utf8").trim();
+      if (!text) return;
+      const record = JSON.parse(text);
+      if (!headerSeen) {
+        headerSeen = true;
+        if (!isMainRollout(record, threadId)) return false;
+        return;
+      }
+      if (record.type === "session_meta") return false;
+      if (record.type === "compacted" || (record.type === "event_msg" && record.payload?.type === "context_compacted")) {
+        context = undefined;
+        contextInvalidated = true;
+      } else if (record.type === "event_msg" && record.payload?.type === "token_count" && record.payload.info != null) {
+        context = usageObservation(record);
+        if (context) contextInvalidated = false;
+      }
+      return true;
+    },
+    result() {
+      return headerSeen ? { ...(context ? { context } : {}), ...(contextInvalidated ? { context_invalidated: true } : {}) } : undefined;
+    },
+  };
+}
+
 function collectRollout(bytes, threadId) {
   // The writer may still be appending the final record, so only complete lines count.
-  const headerEnd = bytes.indexOf(10);
-  if (headerEnd === -1) return undefined;
-  const header = JSON.parse(bytes.toString("utf8", 0, headerEnd).trim());
-  if (!isMainRollout(header, threadId)) return undefined;
-
-  let context, contextInvalidated = false;
-  for (let start = headerEnd + 1, end; (end = bytes.indexOf(10, start)) !== -1; start = end + 1) {
-    const line = bytes.toString("utf8", start, end).trim();
-    if (!line) continue;
-    const record = JSON.parse(line);
-    if (record.type === "session_meta") return undefined;
-    if (record.type === "compacted" || (record.type === "event_msg" && record.payload?.type === "context_compacted")) {
-      context = undefined;
-      contextInvalidated = true;
-    } else if (record.type === "event_msg" && record.payload?.type === "token_count" && record.payload.info != null) {
-      context = usageObservation(record);
-      if (context) contextInvalidated = false;
-    }
+  const collector = createRolloutCollector(threadId);
+  for (let start = 0, end; (end = bytes.indexOf(10, start)) !== -1; start = end + 1) {
+    if (end - start > MAX_ROLLOUT_LINE_BYTES || collector.consume(bytes.subarray(start, end)) === false) return undefined;
   }
-  return { ...(context ? { context } : {}), ...(contextInvalidated ? { context_invalidated: true } : {}) };
+  return collector.result();
+}
+
+function collectRolloutFile(handle, size, threadId) {
+  const collector = createRolloutCollector(threadId);
+  let pendingChunks = [];
+  let pendingLength = 0;
+  let offset = 0;
+  while (offset < size) {
+    const count = Math.min(ROLLOUT_READ_CHUNK_BYTES, size - offset);
+    const chunk = Buffer.allocUnsafe(count);
+    const read = fs.readSync(handle, chunk, 0, count, offset);
+    if (read === 0) return undefined;
+    offset += read;
+    const data = chunk.subarray(0, read);
+    let lineStart = 0;
+    for (let lineEnd = data.indexOf(10, lineStart); lineEnd !== -1; lineEnd = data.indexOf(10, lineStart)) {
+      const linePart = data.subarray(lineStart, lineEnd);
+      const lineLength = pendingLength + linePart.length;
+      if (lineLength > MAX_ROLLOUT_LINE_BYTES) return undefined;
+      const line = pendingLength ? Buffer.concat([...pendingChunks, linePart], lineLength) : linePart;
+      if (collector.consume(line) === false) return undefined;
+      pendingChunks = [];
+      pendingLength = 0;
+      lineStart = lineEnd + 1;
+    }
+    const tail = data.subarray(lineStart);
+    pendingLength += tail.length;
+    if (pendingLength > MAX_ROLLOUT_LINE_BYTES) return undefined;
+    if (tail.length) pendingChunks.push(tail);
+  }
+  return collector.result();
 }
 
 function readRequestSamples(database, threadId, now) {
@@ -160,15 +207,8 @@ function collectTelemetry(threadId, codexHome) {
     const handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     try {
       const stat = fs.fstatSync(handle), { size } = stat;
-      if (!stat.isFile() || size === 0 || size > MAX_ROLLOUT_BYTES) return {};
-      const bytes = Buffer.alloc(size);
-      let offset = 0;
-      while (offset < size) {
-        const count = fs.readSync(handle, bytes, offset, size - offset, offset);
-        if (count === 0) return {};
-        offset += count;
-      }
-      const telemetry = collectRollout(bytes, threadId);
+      if (!stat.isFile() || size === 0) return {};
+      const telemetry = collectRolloutFile(handle, size, threadId);
       if (!telemetry) return {};
       const samples = collectRequestSamples(codexRoot, threadId, Date.now());
       return samples.length ? { ...telemetry, request_samples: samples } : telemetry;
@@ -186,4 +226,4 @@ if (require.main === module) {
   process.stdout.write(`${JSON.stringify(telemetry)}\n`);
 }
 
-module.exports = { collectRollout, readRequestSamples };
+module.exports = { collectRollout, collectRolloutFile, collectTelemetry, readRequestSamples };

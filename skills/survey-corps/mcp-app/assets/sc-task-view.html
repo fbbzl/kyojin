@@ -92,13 +92,13 @@
     .sc-task-view__connector.is-handoff-flow::before { background-color:currentColor; background-image:linear-gradient(transparent 30%,var(--focus) 48%,transparent 66%); background-size:100% 300%; animation:sc-handoff-flow 650ms ease-in-out 1 both; }
     .sc-task-view__connector.is-handoff-reverse::before { animation-direction:reverse; }
     .sc-task-view__connector.is-handoff-reverse::after { top:0; bottom:auto; border-top:0; border-bottom:7px solid currentColor; }
-    .sc-task-view__workspace { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:12px; align-items:start; padding-top:20px; padding-left:8px; }
-    .sc-task-view__role-lane { position:relative; display:flex; align-self:start; min-width:0; }
+    .sc-task-view__workspace { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:12px; align-items:stretch; padding-top:20px; padding-left:8px; }
+    .sc-task-view__role-lane { position:relative; display:flex; align-self:stretch; min-width:0; }
     .sc-task-view__lane-frame { position:absolute; left:-8px; top:-8px; width:calc(100% + 16px); height:calc(100% + 16px); pointer-events:none; }
     .sc-task-view__lane-frame rect { x:1px; y:1px; width:calc(100% - 2px); height:calc(100% - 2px); rx:12px; fill:none; stroke:var(--line); stroke-width:2px; stroke-dasharray:6px 6px; }
     .sc-task-view.is-running .sc-task-view__lane-frame rect { animation:sc-lane-flow 1.2s linear infinite; }
     .sc-task-view__roles { position:relative; display:flex; flex:1; flex-direction:column; align-items:stretch; }
-    .sc-task-view__role-preview { display:grid; grid-template-rows:auto auto; align-self:start; justify-self:end; width:calc(90% + 27px); min-width:0; margin-block-start:var(--preview-owner-offset,0px); padding:14px; border:2px solid var(--line); border-radius:6px; background:var(--panel); }
+    .sc-task-view__role-preview { display:grid; grid-template-rows:auto auto; align-self:stretch; justify-self:end; width:calc(90% + 27px); min-width:0; margin-block:-8px; padding:14px; border:2px solid var(--line); border-radius:6px; background:var(--panel); }
     .sc-task-view__role-preview.is-pending-hover { visibility:hidden; }
     .sc-task-view__preview-content { display:grid; min-width:0; overflow-wrap:anywhere; }
     .sc-task-view__file-activity { align-self:start; box-sizing:content-box; min-width:0; height:26px; margin-bottom:10px; border:2px solid var(--line); border-radius:6px; overflow:hidden; font-size:11px; line-height:11px; }
@@ -203,7 +203,7 @@
         .sc-task-view .sc-task-view__role-subskill.is-status-running { background-image:linear-gradient(100deg,var(--muted) 38%,var(--text) 47%,#fff 50%,var(--text) 53%,var(--muted) 62%); }
       }
     }
-    @media (max-width:560px) { .sc-task-view { padding:14px; } .sc-task-view__role-state { text-align:left; } .sc-task-view__workspace { display:flex; flex-direction:column; gap:0; } .sc-task-view__role-lane, .sc-task-view__roles { width:100%; } .sc-task-view__connector { flex:none; height:24px; min-height:24px; } .sc-task-view__role-preview, .sc-task-view__preview-link { display:none; } .sc-task-view details[data-sc-role] > [data-sc-detail-body] { display:grid; } }
+    @media (max-width:560px) { .sc-task-view { padding:14px; } .sc-task-view__role-state { text-align:left; } .sc-task-view__workspace { display:flex; flex-direction:column; gap:0; } .sc-task-view__role-lane, .sc-task-view__roles { width:100%; } .sc-task-view__connector { flex:none; height:24px; min-height:24px; } .sc-task-view__role-preview, .sc-task-view__preview-link { display:none; } .sc-task-view__role-preview { margin-block:0; } .sc-task-view details[data-sc-role] > [data-sc-detail-body] { display:grid; } }
     @media (max-width:560px) { .sc-task-view.is-finished .sc-task-view__role-preview { display:grid; width:100%; margin-top:18px; } .sc-task-view.is-finished .sc-task-view__preview-summary { display:block; } .sc-task-view.is-finished .sc-task-view__preview-body, .sc-task-view.is-finished .sc-task-view__preview-size { display:none; } }
     @media (prefers-reduced-motion:reduce) { .sc-task-view *, .sc-task-view *::before, .sc-task-view *::after { animation:none !important; transition:none !important; } }
   </style>
@@ -673,24 +673,18 @@
         if (!role&&root.__scSummaryInPreview) copies.push(taskSummaryNode(root,copy));
         root.querySelector("[data-sc-preview-size]").replaceChildren(...copies);
       }
-      function positionRolePreview(root) {
-        const role=root.__scPreviewRole,owner=role&&root.querySelector(`[data-sc-role="${role}"]`);
-        const panel=root.querySelector("[data-sc-role-preview]");
-        panel.style.setProperty("--preview-owner-offset",owner?`${owner.offsetTop}px`:"0px");
-      }
       function renderRolePreview(root,force=false,preserveFocus=true) {
         const panel=root.querySelector("[data-sc-role-preview]");
         const pendingHover=!root.__scSummaryInPreview&&root.__scRoleDetails?.[root.__scHoveredRole]?.status==="pending"&&!panel.contains(document.activeElement);
         panel.classList.toggle("is-pending-hover",pendingHover);
         const role=previewRoleFor(root);
+        root.querySelectorAll("[data-sc-preview-link]").forEach(link=>{ link.hidden=pendingHover||link.closest("[data-sc-role]").dataset.scRole!==role; });
         if (!force&&role===root.__scPreviewRole) return;
         const body=root.querySelector("[data-sc-preview-body]");
         root.__scPreviewRole=role;
-        positionRolePreview(root);
         renderPreviewSize(root,copyByLocale[root.lang]);
         renderFileActivity(root,role,force&&root.__scFileActivity?.changed);
         panel.classList.toggle("is-showing-summary",!role&&root.__scSummaryInPreview);
-        root.querySelectorAll("[data-sc-preview-link]").forEach(link=>{ link.hidden=link.closest("[data-sc-role]").dataset.scRole!==role; });
         if (!preserveFocus&&body.contains(document.activeElement)) document.activeElement.blur();
         root.__scRolePreviewMotionCleanup?.();
         root.__scRolePreviewMotionCleanup=undefined;
@@ -726,18 +720,23 @@
           renderRolePreview(root);
         };
         const onFocusIn=event=>{ const role=roleFrom(event.target); if (!role||role===root.__scFocusedRole) return; root.__scFocusedRole=role; renderRolePreview(root); };
-        const onFocusOut=event=>{ const from=roleFrom(event.target),to=roleFrom(event.relatedTarget); if (!from||from===to) return; root.__scFocusedRole=to; renderRolePreview(root); };
+        const onFocusOut=event=>{ const from=roleFrom(event.target),to=roleFrom(event.relatedTarget),card=event.target.closest?.("[data-sc-role]"); if (!from||card?.contains(event.relatedTarget)) return; if (from===to&&!(card&&root.__scSummaryInPreview&&root.__scClickedRole===from)) return; root.__scFocusedRole=to; if (root.__scSummaryInPreview&&root.__scClickedRole===from) root.__scClickedRole=null; renderRolePreview(root); };
         const onKeyDown=event=>{
           const card=event.target.closest?.("[data-sc-role]"),summary=card?.querySelector(":scope > summary");
           if (event.target===summary&&card.classList.contains("is-pending")&&event.key==="ArrowRight") {
             event.preventDefault();
             return;
           }
-          if (event.target===summary&&event.key==="ArrowRight"&&root.__scSummaryInPreview&&root.__scClickedRole!==card.dataset.scRole) summary.click();
+          if (event.target===summary&&root.__scSummaryInPreview) {
+            if (event.key==="ArrowRight") {
+              event.preventDefault();
+              if (root.__scClickedRole!==card.dataset.scRole) summary.click();
+            }
+            return;
+          }
           if (!preview.checkVisibility({visibilityProperty:true})||!root.querySelector("[data-sc-preview-body]").checkVisibility({visibilityProperty:true})) return;
           const controls=()=>[...preview.querySelectorAll("summary,button,a[href],input,select,textarea,[tabindex]")].filter(node=>node.tabIndex>=0&&node.checkVisibility({visibilityProperty:true}));
           if (event.target===summary&&(event.key==="ArrowRight"||(event.key==="Tab"&&!event.shiftKey))) {
-            if (root.__scSummaryInPreview&&root.__scClickedRole!==card.dataset.scRole) return;
             root.__scHoveredRole=null;
             root.__scFocusedRole=card.dataset.scRole;
             renderRolePreview(root);
@@ -761,15 +760,9 @@
           ["keydown",onKeyDown]
         ];
         listeners.forEach(args=>lane.addEventListener(...args));
-        const roleObserver=new ResizeObserver(()=>{
-          if (!root.isConnected) { root.__scRolePreviewCleanup?.(); return; }
-          positionRolePreview(root);
-        });
-        roleObserver.observe(root.querySelector("[data-sc-roles]"));
         root.__scRolePreviewBound=true;
         root.__scRolePreviewCleanup=()=>{
           listeners.forEach(args=>lane.removeEventListener(...args));
-          roleObserver.disconnect();
           root.__scRolePreviewBound=false;
         };
       }
