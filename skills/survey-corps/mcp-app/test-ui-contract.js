@@ -12,8 +12,8 @@ assert.ok(!isSourceTree || fs.existsSync(skillPath), "repository Skill is missin
 const skill = isSourceTree ? fs.readFileSync(skillPath, "utf8") : null;
 const script = appTemplate.match(/<script>([\s\S]*?)<\/script>/)[1];
 const context = { window: { addEventListener() {}, removeEventListener() {} } };
-vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.statusContract={resolveLocale,copyByLocale,stateText,stateClass,renderGitInfo,resolveActiveRole,renderWorkflowMotion,renderRootMetadata,taskSummaryNode,roleEmoji,filePath,observeFileActivity,handoffFiles,displayFilePath,setFileSlot,previewRoleFor};})();"), context, { timeout: 1000 });
-const { resolveLocale, copyByLocale, stateText, stateClass, renderGitInfo, resolveActiveRole, renderWorkflowMotion, renderRootMetadata, taskSummaryNode, roleEmoji, filePath, observeFileActivity, handoffFiles, displayFilePath, setFileSlot, previewRoleFor } = context.window.statusContract;
+vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.statusContract={resolveLocale,copyByLocale,stateText,stateClass,taskStatus,renderGitInfo,resolveActiveRole,renderWorkflowMotion,renderRootMetadata,taskSummaryNode,roleEmoji,filePath,observeFileActivity,handoffFiles,displayFilePath,setFileSlot,previewRoleFor};})();"), context, { timeout: 1000 });
+const { resolveLocale, copyByLocale, stateText, stateClass, taskStatus, renderGitInfo, resolveActiveRole, renderWorkflowMotion, renderRootMetadata, taskSummaryNode, roleEmoji, filePath, observeFileActivity, handoffFiles, displayFilePath, setFileSlot, previewRoleFor } = context.window.statusContract;
 const zh = copyByLocale["zh-CN"];
 const chineseStateText = value => stateText(value, "zh-CN");
 const activityInput=(current,view_id="files",state="dev_in_progress")=>({view_id,state,role_details:{dev:{file_activity:{previous:"src/a.js",current,next:"test/c.js"}}}});
@@ -289,15 +289,132 @@ const activity=input=>resolveActiveRole(input.role_details,input.state,input.wor
 assert.equal(activity(repairInput),"qa","a bound test-asset repair may run without formal-test permission");
 for(const mutate of [v=>{v.handoffs=[];},v=>{v.handoffs[0].reference_version="old";},v=>{v.role_details.cr.blocker_type="bug";}]){const value=structuredClone(repairInput);mutate(value);assert.equal(activity(value),null,"incomplete repair authority must not animate QA");}
 assert.equal(activity({state:"dev_in_progress",work_unit:{roles:["cr","dev"]},role_details:{cr:{status:"pending"},dev:{status:"running"}}}),null,"an explicit pending predecessor cannot be skipped");
-for(const [state,label] of [["passed","已完成"],["qa_success","测试通过"],["skipped","已跳过"]]){assert.equal(chineseStateText(state),label);assert.equal(resolveActiveRole(validDetails,state,selectedRoles),null,"terminal state must suppress stale running activity");}
+for(const [state,label] of [["passed","任务完成"],["qa_success","任务完成"],["skipped","已跳过"]]){assert.equal(chineseStateText(state),label);assert.equal(resolveActiveRole(validDetails,state,selectedRoles),null,"terminal state must suppress stale running activity");}
 assertSkillMatch(/CR 未通过时 QA 保持 .pending.*独立测试资产限定返修可启动/,"only scoped asset repair may precede CR approval");
-for (const [state, label, tone] of [["paused", "已暂停", "waiting"], ["waiting", "等待中", "waiting"], ["failed", "失败", "danger"], ["cancelled", "已取消", "pending"], ["canceled", "已取消", "pending"], ["complete", "已完成", "completed"], ["done", "已完成", "completed"], ["successful", "已完成", "completed"]]) {
+for (const [state, label, tone] of [["paused", "已暂停", "waiting"], ["waiting", "等待中", "waiting"], ["failed", "失败", "danger"], ["cancelled", "已取消", "pending"], ["canceled", "已取消", "pending"], ["complete", "任务完成", "passed"], ["done", "任务完成", "passed"], ["successful", "任务完成", "passed"]]) {
   assert.equal(chineseStateText(state), label, `${state} must display its supported global state label`);
   assert.equal(stateClass(state), `sc-task-view__state--${tone}`, `${state} must use its supported global state tone`);
 }
 assert.doesNotMatch(appTemplate, /roleStatusLabels|roleStatusTones|isActiveRoleStatus|roleStatusLabel|roleStatusTone/, "obsolete role-state helper layers must remain removed");
 assert.equal(chineseStateText("ready_for_cr"), "审查阶段", "CR phase label must not imply waiting while CR is running");
 assert.equal(chineseStateText("ready_for_qa"), "测试阶段", "QA phase label must not imply waiting while QA is running");
+
+const statusRenderCases = [];
+function assertTaskStatus(input, expected, locale = "zh-CN") {
+  const selected = input.work_unit?.roles || [];
+  const active = resolveActiveRole(input.role_details || {}, input.state, selected, input);
+  const before = JSON.stringify(input);
+  const result = taskStatus(input, locale, selected, active);
+  assert.equal(result.label, expected);
+  assert.equal(JSON.stringify(input), before, "status presentation must preserve the authoritative snapshot");
+  statusRenderCases.push({ input: structuredClone(input), expected, locale });
+}
+for (const [mode, implementation, englishMode, englishImplementation] of [
+  ["功能开发", "开发中", "Feature development", "In development"],
+  ["受控重构", "重构中", "Controlled refactoring", "Refactoring"],
+  ["异常排查", "排查与修正中", "Issue investigation", "Investigating and correcting"],
+  ["缺陷修复", "修复中", "Bug fixing", "Fixing"],
+  ["优化", "优化实施中", "Optimization", "Implementing optimization"],
+]) {
+  for (const [state, phase] of [
+    ["confirmed", "待开始"], ["planned", "待开始"], ["dev_in_progress", implementation],
+    ["ready_for_cr", mode === "优化" ? "优化复审中" : "审查中"],
+    ["ready_for_qa", "测试中"], ["qa_passed", "完成核验中"], ["workflow_ready", "任务完成"],
+  ]) {
+    assertTaskStatus({ state, work_unit: { task_type: mode, roles: ["dev", "cr", "qa"] }, role_details: { dev: { status: "passed" } } }, `${mode} · ${phase}`);
+  }
+  assertTaskStatus({ state: "dev_in_progress", work_unit: { task_type: mode, roles: ["dev"] }, role_details: { dev: { status: "running" } } }, `${englishMode} · ${englishImplementation}`, "en");
+}
+for (const [status, phase] of [["pending", "待开始"], ["running", "澄清中"], ["passed", "完成核验中"]]) {
+  assertTaskStatus({ state: "planned", work_unit: { task_type: "需求澄清", roles: ["req"] }, role_details: { req: { status } } }, `需求澄清 · ${phase}`);
+}
+assertTaskStatus({ state: "planned", work_unit: { task_type: "需求澄清", roles: ["req"] }, role_details: { req: { status: "running" } } }, "Requirements clarification · Clarifying", "en");
+assertTaskStatus({ state: "workflow_ready", work_unit: { task_type: "需求澄清", roles: ["req"] }, role_details: { req: { status: "passed" } } }, "需求澄清 · 任务完成");
+assertTaskStatus({ state: "planned", work_unit: { task_type: "需求澄清", roles: [] }, role_details: { req: { status: "passed" } } }, "需求澄清 · 待开始");
+for (const [devStatus, phase] of [["pending", "优化建项中"], ["passed", "优化复审中"], [undefined, "审查中"]]) {
+  assertTaskStatus({ state: "ready_for_cr", work_unit: { task_type: "优化", roles: ["cr", "dev", "qa"] }, role_details: { cr: { status: "running" }, dev: { status: devStatus } } }, `优化 · ${phase}`);
+}
+assertTaskStatus({ state: "ready_for_cr", work_unit: { task_type: "优化", roles: ["cr"] }, role_details: { dev: { status: "passed" } } }, "优化 · 审查中");
+for (const [state, pendingRole, phase] of [["ready_for_cr", "cr", "审查中"], ["ready_for_qa", "qa", "测试中"]]) {
+  assertTaskStatus({ state, work_unit: { task_type: "缺陷修复", roles: [pendingRole] }, role_details: { [pendingRole]: { status: "pending" } } }, `缺陷修复 · ${phase}`);
+}
+for (const task_type of [undefined, null, [], {}, 42, "", "旧修复任务", "缺陷修复 extra", "constructor", "__proto__", "<img src=x onerror=alert(1)>"]) {
+  assertTaskStatus({ state: "ready_for_cr", work_unit: { task_type, roles: [] } }, "审查阶段");
+}
+assertTaskStatus({ state: "dev_in_progress", work_unit: { task_type: "  缺陷修复  ", roles: [] } }, "缺陷修复 · 修复中");
+assertTaskStatus({ state: "completed" }, "任务完成");
+assertTaskStatus({}, "未知状态");
+for (const [state, phase] of [
+  ["needs_user_confirm", "等待用户确认"], ["paused", "已暂停"], ["waiting", "等待中"],
+  ["blocked", "已阻断"], ["cancelled", "已取消"], ["failed", "失败"],
+  ["needs_revision", "需要修订"], ["needs_revalidation", "需要重新验证"],
+  ["cr_blocked", "审查阻断"], ["qa_failed", "测试失败"], ["qa_conditional", "测试条件通过"],
+  ["obsolete_state", "未知状态"],
+]) {
+  assertTaskStatus({ state, work_unit: { task_type: "受控重构", roles: [] } }, `受控重构 · ${phase}`);
+}
+for (const state of ["passed", "completed", "complete", "done", "success", "successful", "succeeded", "qa_success", "workflow_ready"]) {
+  assert.equal(chineseStateText(state), "任务完成");
+  assert.equal(stateText(state, "en"), "Task complete");
+  assert.equal(stateClass(state), "sc-task-view__state--passed");
+  assertTaskStatus({ state, work_unit: { task_type: "功能开发", roles: [] } }, "功能开发 · 任务完成");
+}
+assert.equal(chineseStateText("qa_passed"), "完成核验中");
+assertTaskStatus({ state: "qa_passed", work_unit: { task_type: "功能开发", roles: [] } }, "Feature development · Verifying completion", "en");
+assertTaskStatus({ state: "cr_blocked", work_unit: { task_type: "缺陷修复", roles: [], execution_finished: true } }, "缺陷修复 · 审查阻断");
+const assetRepairStatus = structuredClone(repairInput);
+assetRepairStatus.work_unit.task_type = "缺陷修复";
+assertTaskStatus(assetRepairStatus, "缺陷修复 · 返修中");
+const unboundRepairStatus = structuredClone(assetRepairStatus);
+unboundRepairStatus.handoffs = [];
+assertTaskStatus(unboundRepairStatus, "缺陷修复 · 审查阻断");
+for (const state of ["qa_failed", "qa_conditional"]) {
+  const repair = structuredClone(assetRepairStatus);
+  repair.state = state;
+  repair.work_unit.roles = ["dev", "cr", "qa"];
+  repair.role_details = { dev: { status: "running" }, cr: { status: "pending" }, qa: { status: "blocked" } };
+  Object.assign(repair.handoffs[0], { from: "qa", to: "dev", state });
+  assertTaskStatus(repair, "缺陷修复 · 返修中");
+  repair.handoffs = [];
+  assertTaskStatus(repair, state === "qa_failed" ? "缺陷修复 · 测试失败" : "缺陷修复 · 测试条件通过");
+}
+
+// Keep the public renderer's status path intact while isolating unrelated panel DOM work.
+const isolatedStatusDependencies = [
+  "renderGitInfo", "renderProjectMcps", "renderRootMetadata", "renderTaskMetrics", "renderTaskTelemetry",
+  "renderWorkflowMotion", "taskSummaryNode", "bindRolePreview", "bindRoleRipple", "renderRoles",
+  "renderRolePreview", "restoreFileReading", "animateHandoff", "enforceSingleOpen", "bindDetailReveal", "bindAnimationControls",
+];
+class StatusRoot {
+  constructor() {
+    this.status = { textContent: "", className: "", toggleAttribute(name, value) { assert.equal(name, "data-sc-mode"); this.mode = value; } };
+    this.classList = { toggle() {} };
+  }
+  matches() { return true; }
+  setAttribute() {}
+  querySelectorAll() { return []; }
+  querySelector(selector) {
+    if (selector === '[data-sc-field="state"]') return this.status;
+    if (selector === "[data-sc-preview-summary]") return { replaceChildren() {} };
+    return null;
+  }
+}
+const statusRenderContext = { window: { addEventListener() {}, removeEventListener() {} }, Element: StatusRoot, document: { activeElement: null } };
+const statusRenderScript = script.replace(/\}\)\(\);\s*$/, `${isolatedStatusDependencies.map(name => `${name}=()=>{};`).join("\n")}\n})();`);
+vm.runInNewContext(statusRenderScript, statusRenderContext, { timeout: 1000 });
+const statusRoot = new StatusRoot();
+for (const { input, expected, locale } of statusRenderCases) {
+  const before = JSON.stringify(input);
+  statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, input, { systemLocale: locale });
+  assert.equal(statusRoot.status.textContent, expected, "the public renderer must use the resolved mode and phase");
+  assert.equal(statusRoot.status.mode, expected.includes(" · "), "legacy snapshots must clear a previously rendered mode attribute");
+  assert.equal(JSON.stringify(input), before, "the public renderer must preserve snapshot state and role details");
+}
+statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, { state: "workflow_ready", work_unit: { task_type: "受控重构", roles: "DEV" }, role_details: { dev: { status: "passed" } } }, { systemLocale: "zh-CN" });
+assert.equal(statusRoot.status.textContent, "受控重构 · 任务完成", "scalar role lists must still use the normal render entry point");
+assert.equal(statusRoot.status.className, "sc-task-view__status sc-task-view__state--passed");
+assert.match(appTemplate, /\.sc-task-view__status\[data-sc-mode\][^}]*white-space:normal; overflow-wrap:anywhere/, "mode statuses must wrap within the shared topbar column");
+
 assert.match(appTemplate, /detailField\(body,copy\.summary,detail\.summary\).*detailField\(body,copy\.evidence,detail\.evidence\).*detailField\(body,copy\.risks,detail\.risks\)/s, "role cards retain summary, evidence and risks");
 assert.doesNotMatch(appTemplate, /detailField\(body,"下一步"/, "role details must omit the next-action field on desktop and narrow screens");
 assert.doesNotMatch(appTemplate, /\["下一步",data\.next\]|next:stringList\(work\.next_action\)/, "task summaries must omit the complete next-action section and its presentation data");

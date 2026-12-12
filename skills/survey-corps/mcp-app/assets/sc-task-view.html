@@ -35,10 +35,12 @@
     .sc-task-view__header-controls { grid-column:2; display:flex; align-items:center; justify-content:flex-end; }
     .sc-task-view__header-controls:has(> button[hidden]) { display:none; }
     .sc-task-view__status { grid-column:2; justify-self:end; max-width:100%; padding:6px 12px; color:var(--muted); font-size:33.8px; line-height:31.2px; font-weight:700; text-align:center; white-space:nowrap; }
-    .sc-task-view:lang(en) .sc-task-view__topbar { grid-template-columns:minmax(0,1fr) fit-content(75%); }
+    .sc-task-view:lang(en) .sc-task-view__topbar,
+    .sc-task-view__topbar:has(.sc-task-view__status[data-sc-mode]) { grid-template-columns:minmax(0,1fr) fit-content(75%); }
     /* Keep the telemetry readable when a long status competes for the top bar. */
     .sc-task-view__topbar:has(.sc-task-view__telemetry:not([hidden])) { grid-template-columns:minmax(min(10em,50%),1fr) fit-content(75%); }
     .sc-task-view:lang(en) .sc-task-view__status,
+    .sc-task-view__status[data-sc-mode],
     .sc-task-view__topbar:has(.sc-task-view__telemetry:not([hidden])) .sc-task-view__status { min-width:0; text-align:right; white-space:normal; overflow-wrap:anywhere; }
     .sc-task-view__flow { display:flex; flex-direction:column; align-items:stretch; margin-top:18px; }
     .sc-task-view__node { min-width:0; border:2px solid var(--line); border-radius:6px; background:var(--panel); transition:box-shadow 160ms ease,transform 160ms ease; }
@@ -322,10 +324,10 @@
         root.querySelectorAll("[data-sc-copy]").forEach(node=>{ node.textContent=copy[node.dataset.scCopy]; });
         root.querySelectorAll("[data-sc-aria]").forEach(node=>{ node.setAttribute("aria-label",copy[node.dataset.scAria]); });
       }
-      const completedState=["已完成","Completed","completed"],qaPassedState=["测试通过","Tests passed","passed"];
+      const completedState=["任务完成","Task complete","passed"],qaPassedState=["完成核验中","Verifying completion","passed"];
       const cancelledState=["已取消","Canceled","pending"];
       const taskStates={
-        passed:completedState,qa_success:qaPassedState,skipped:["已跳过","Skipped","pending"],
+        passed:completedState,qa_success:completedState,skipped:["已跳过","Skipped","pending"],
         completed:completedState,complete:completedState,done:completedState,success:completedState,
         successful:completedState,succeeded:completedState,failed:["失败","Failed","danger"],
         paused:["已暂停","Paused","waiting"],waiting:["等待中","Waiting","waiting"],
@@ -335,7 +337,7 @@
         dev_in_progress:["开发中","In development","active"],ready_for_cr:["审查阶段","Code review","waiting"],
         cr_blocked:["审查阻断","Review blocked","danger"],ready_for_qa:["测试阶段","Testing","waiting"],
         qa_failed:["测试失败","Tests failed","danger"],qa_conditional:["测试条件通过","Conditional pass","revision"],
-        qa_passed:qaPassedState,workflow_ready:["任务完成","Task complete","passed"],
+        qa_passed:qaPassedState,workflow_ready:completedState,
         needs_revalidation:["需要重新验证","Revalidation needed","revision"]
       };
       const roles=["req","dev","cr","qa"],roleLabels={req:"REQ",dev:"DEV",cr:"CR",qa:"QA"};
@@ -363,6 +365,43 @@
         return {label:missing(value)?copy.missingStatus:copy.unknownStatus,tone:"unknown"};
       }
       const optionalText=value=>typeof value==="string"?value.trim():"";
+      const taskModes={
+        "需求澄清":{name:["需求澄清","Requirements clarification"]},
+        "功能开发":{name:["功能开发","Feature development"],implementation:["开发中","In development"]},
+        "受控重构":{name:["受控重构","Controlled refactoring"],implementation:["重构中","Refactoring"]},
+        "异常排查":{name:["异常排查","Issue investigation"],implementation:["排查与修正中","Investigating and correcting"]},
+        "缺陷修复":{name:["缺陷修复","Bug fixing"],implementation:["修复中","Fixing"]},
+        "优化":{name:["优化","Optimization"],implementation:["优化实施中","Implementing optimization"]}
+      };
+      function modeStage(input,mode,selectedRoles,activeRole) {
+        const details=asObject(input.role_details),state=input.state;
+        if (["cr_blocked","qa_failed","qa_conditional"].includes(state)&&activeRole) return ["返修中","Reworking"];
+        if (state==="confirmed") return ["待开始","Pending"];
+        if (state==="planned") {
+          if (mode===taskModes["需求澄清"]&&selectedRoles.includes("req")) {
+            if (asObject(details.req).status==="passed") return qaPassedState;
+            if (activeRole==="req") return ["澄清中","Clarifying"];
+          }
+          return ["待开始","Pending"];
+        }
+        if (state==="dev_in_progress") return mode.implementation;
+        if (state==="ready_for_cr") {
+          if (mode===taskModes["优化"]&&selectedRoles.includes("dev")) {
+            const implementationStatus=asObject(details.dev).status;
+            if (implementationStatus==="pending") return ["优化建项中","Defining optimization"];
+            if (implementationStatus==="passed") return ["优化复审中","Reviewing optimization"];
+          }
+          return ["审查中","Reviewing"];
+        }
+        if (state==="ready_for_qa") return ["测试中","Testing"];
+      }
+      function taskStatus(input,locale,selectedRoles,activeRole) {
+        const type=optionalText(asObject(input.work_unit).task_type);
+        const mode=Object.hasOwn(taskModes,type)?taskModes[type]:null;
+        const stage=mode&&modeStage(input,mode,selectedRoles,activeRole);
+        const phase=stage?stage[labelIndex(locale)]:stateText(input.state,locale);
+        return {label:mode?`${mode.name[labelIndex(locale)]} · ${phase}`:phase,phase,mode:!!mode};
+      }
       const validMetric=value=>Number.isSafeInteger(value)&&value>=0;
       function formatElapsed(value,[millisecond,second,minute,hour,day]) {
         if (!validMetric(value)) return "";
@@ -996,8 +1035,12 @@
         const values={target:work.target,task_type:work.task_type,role_selection_reason:work.role_selection_reason};
         Object.entries(values).forEach(([name,value])=>root.querySelectorAll(`[data-sc-field="${name}"]`).forEach(node=>{ node.textContent=safeText(value); node.classList.toggle("sc-task-view__placeholder",missing(value)); }));
         const status=root.querySelector('[data-sc-field="state"]');
-        const stateLabel=stateText(state,locale);
-        if (status) { status.textContent=stateLabel; status.className=`sc-task-view__status ${stateClass(state)}`; }
+        const taskState=taskStatus(input,locale,selectedRoles,activeRole),stateLabel=taskState.phase;
+        if (status) {
+          status.textContent=taskState.label;
+          status.className=`sc-task-view__status ${stateClass(state)}`;
+          status.toggleAttribute("data-sc-mode",taskState.mode);
+        }
         renderGitInfo(root,work);
         renderProjectMcps(root,work);
         renderRootMetadata(root,work,selectedRoles,copy);

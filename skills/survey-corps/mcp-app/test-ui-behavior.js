@@ -137,7 +137,7 @@ for(const item of [
 }
 const roleCases={pending:'待开始',running:'进行中',passed:'通过',blocked:'阻断',needs_user_confirm:'待用户确认'};
 const roleStatuses={};const roleStatusClasses={};for(const status of Object.keys(roleCases)){supplied.role_details.qa.status=status;window.renderSurveyCorpsTaskView(root,supplied);const node=root.querySelector('[data-sc-role=qa] .sc-task-view__role-state');roleStatuses[status]=node.textContent;roleStatusClasses[status]=node.className;}
-const globalCases={confirmed:'已确认',planned:'计划',dev_in_progress:'开发中',ready_for_cr:'审查阶段',cr_blocked:'审查阻断',ready_for_qa:'测试阶段',qa_failed:'测试失败',qa_conditional:'测试条件通过',qa_passed:'测试通过',workflow_ready:'任务完成',completed:'已完成',complete:'已完成',done:'已完成',success:'已完成',successful:'已完成',succeeded:'已完成',failed:'失败',paused:'已暂停',waiting:'等待中',cancelled:'已取消',canceled:'已取消',needs_user_confirm:'等待用户确认',needs_revalidation:'需要重新验证',needs_revision:'需要修订',blocked:'已阻断'};
+const globalCases={confirmed:'已确认',planned:'计划',dev_in_progress:'开发中',ready_for_cr:'审查阶段',cr_blocked:'审查阻断',ready_for_qa:'测试阶段',qa_failed:'测试失败',qa_conditional:'测试条件通过',qa_passed:'完成核验中',workflow_ready:'任务完成',passed:'任务完成',qa_success:'任务完成',completed:'任务完成',complete:'任务完成',done:'任务完成',success:'任务完成',successful:'任务完成',succeeded:'任务完成',failed:'失败',paused:'已暂停',waiting:'等待中',cancelled:'已取消',canceled:'已取消',needs_user_confirm:'等待用户确认',needs_revalidation:'需要重新验证',needs_revision:'需要修订',blocked:'已阻断'};
 const globalStatuses={};const globalStatusClasses={};for(const state of Object.keys(globalCases)){supplied.state=state;window.renderSurveyCorpsTaskView(root,supplied);const node=root.querySelector('[data-sc-field=state]');globalStatuses[state]=node.textContent;globalStatusClasses[state]=node.className;}
 supplied.state=payload;supplied.role_details.qa.status=payload;window.renderSurveyCorpsTaskView(root,supplied);
 const unknown={global:root.querySelector('[data-sc-field=state]').textContent,role:root.querySelector('[data-sc-role=qa] .sc-task-view__role-state').textContent,img:root.querySelectorAll('img').length};
@@ -335,7 +335,7 @@ for(const kind of ['invalid-status','conflicting-running','qa-before-cr']){const
 const roleInputs={pending:'pending',not_started:'pending',running:'active',preparing:'active',in_progress:'active',working:'active',active:'active',started:'active',started_working:'active',completed:'completed',complete:'completed',done:'completed',success:'completed',successful:'completed',succeeded:'completed',passed:'passed',qa_passed:'passed',qa_success:'passed',workflow_ready:'passed',failed:'danger',blocked:'danger',paused:'waiting',cancelled:'pending',canceled:'pending',skipped:'pending',waiting:'waiting',waiting_user:'waiting',needs_user_confirm:'waiting',needs_revision:'revision',constructor:'unknown',['__proto__']:'unknown',toString:'unknown',unrecognized:'unknown'};
 const canonicalRoleTones={pending:'pending',running:'active',passed:'passed',blocked:'danger',needs_user_confirm:'waiting'};
 const roleTones=Object.fromEntries(Object.keys(roleInputs).map(status=>[status,Object.hasOwn(canonicalRoleTones,status)?canonicalRoleTones[status]:'unknown']));
-const globalTones={confirmed:'completed',planned:'pending',dev_in_progress:'active',ready_for_cr:'waiting',cr_blocked:'danger',ready_for_qa:'waiting',qa_failed:'danger',qa_conditional:'revision',qa_passed:'passed',workflow_ready:'passed',completed:'completed',complete:'completed',done:'completed',success:'completed',successful:'completed',succeeded:'completed',failed:'danger',paused:'waiting',waiting:'waiting',cancelled:'pending',canceled:'pending',needs_user_confirm:'waiting',needs_revalidation:'revision',needs_revision:'revision',blocked:'danger'};
+const globalTones={confirmed:'completed',planned:'pending',dev_in_progress:'active',ready_for_cr:'waiting',cr_blocked:'danger',ready_for_qa:'waiting',qa_failed:'danger',qa_conditional:'revision',qa_passed:'passed',workflow_ready:'passed',passed:'passed',qa_success:'passed',completed:'passed',complete:'passed',done:'passed',success:'passed',successful:'passed',succeeded:'passed',failed:'danger',paused:'waiting',waiting:'waiting',cancelled:'pending',canceled:'pending',needs_user_confirm:'waiting',needs_revalidation:'revision',needs_revision:'revision',blocked:'danger'};
 const sample=node=>({className:node.className,color:getComputedStyle(node).color,shimmer:node.classList.contains('is-status-running')});
 const roleColors=Object.create(null),globalColors=Object.create(null),activeRoleMotion=Object.create(null);
 for(const status of Object.keys(roleTones)){snapshot.role_details.qa={status,subskills:[{name:'test-with-goal',status,summary:'QA 记录'}]};window.renderSurveyCorpsTaskView(root,snapshot);roleColors[status]=sample(root.querySelector('[data-sc-role=qa] > summary .sc-task-view__role-state'));}
@@ -347,6 +347,45 @@ for(const [view_id,state] of [['plain:A','planned'],['plain:A','planned'],['plai
   const input={view_id,state,work_unit:{roles:[],git:{repository:'kyojin',branch:'codex/plain-status'}}},before=JSON.stringify(input);window.renderSurveyCorpsTaskView(plainStatusRoot,input);
   const node=plainStatusRoot.querySelector('[data-sc-field=state]'),git=plainStatusRoot.querySelector('[data-sc-git]'),style=getComputedStyle(node);
   plainStatuses.push({text:node.textContent,tone:node.className,children:node.childElementCount,live:node.getAttribute('aria-live'),liveRegions:plainStatusRoot.querySelectorAll('[data-sc-field=state][aria-live], [data-sc-field=state] [aria-live]').length,animation:style.animationName,animations:node.getAnimations({subtree:true}).length,pseudos:['::before','::after'].map(pseudo=>getComputedStyle(node,pseudo).content),border:style.borderTopWidth,height:node.getBoundingClientRect().height,git:git.textContent,nonOverlapping:git.getBoundingClientRect().right<=node.getBoundingClientRect().left,unchanged:before===JSON.stringify(input)});
+}
+// Mode wording is checked through the public renderer against the agreed workflow stages.
+const modeStatuses=[];
+const recordModeStatus=(input,expected,expectedActive=[])=>{
+  const before=JSON.stringify(input);
+  window.renderSurveyCorpsTaskView(plainStatusRoot,input,{systemLocale:'zh-CN'});
+  const node=plainStatusRoot.querySelector('[data-sc-field=state]');
+  modeStatuses.push({expected,expectedActive,text:node.textContent,mode:node.hasAttribute('data-sc-mode'),tone:node.className.split('--').at(-1),active:[...plainStatusRoot.querySelectorAll('[data-sc-role].is-active')].map(card=>card.dataset.scRole),unchanged:before===JSON.stringify(input)});
+};
+for(const [task_type,implementation] of [['功能开发','开发中'],['受控重构','重构中'],['异常排查','排查与修正中'],['缺陷修复','修复中'],['优化','优化实施中']]){
+  const input={view_id:'mode:'+task_type,work_unit:{task_type,roles:['dev','cr','qa']}};
+  for(const [state,stage,details,active] of [
+    ['dev_in_progress',implementation,{dev:{status:'running'},cr:{status:'pending'},qa:{status:'pending'}},['dev']],
+    ['ready_for_cr',task_type==='优化'?'优化复审中':'审查中',{dev:{status:'passed'},cr:{status:'pending'},qa:{status:'pending'}},[]],
+    ['ready_for_qa','测试中',{dev:{status:'passed'},cr:{status:'passed'},qa:{status:'pending'}},[]],
+    ['qa_passed','完成核验中',{dev:{status:'passed'},cr:{status:'passed'},qa:{status:'passed'}},[]],
+    ['workflow_ready','任务完成',{dev:{status:'passed'},cr:{status:'passed'},qa:{status:'passed'}},[]]
+  ])recordModeStatus({...input,state,role_details:details},task_type+' · '+stage,active);
+}
+for(const [status,stage] of [['pending','待开始'],['running','澄清中'],['passed','完成核验中']]){
+  recordModeStatus({view_id:'mode:req',state:'planned',work_unit:{task_type:'需求澄清',roles:['req']},role_details:{req:{status}}},'需求澄清 · '+stage,status==='running'?['req']:[]);
+}
+recordModeStatus({view_id:'mode:req',state:'workflow_ready',work_unit:{task_type:'需求澄清',roles:['req']},role_details:{req:{status:'passed'}}},'需求澄清 · 任务完成');
+for(const [status,stage] of [['pending','优化建项中'],['passed','优化复审中'],[undefined,'审查中']]){
+  recordModeStatus({view_id:'mode:optimization',state:'ready_for_cr',work_unit:{task_type:'优化',roles:['cr','dev','qa']},role_details:{cr:{status:'running'},dev:{status},qa:{status:'pending'}}},'优化 · '+stage,['cr']);
+}
+for(const task_type of [undefined,'旧缺陷修复任务']){
+  recordModeStatus({view_id:'mode:legacy',state:'ready_for_cr',work_unit:{task_type,roles:[]}},'审查阶段');
+}
+const modeRepair={view_id:'mode:repair',state:'cr_blocked',work_unit:{task_type:'缺陷修复',roles:['cr','dev','qa'],work_unit_id:'repair',reference_version:'v1'},role_details:{cr:{status:'blocked',blocker_type:'test_assets'},dev:{status:'passed'},qa:{status:'running'}},handoffs:[{from:'cr',to:'qa',state:'cr_blocked',handoff_result:'accepted',work_unit_id:'repair',reference_version:'v1',files:['test.js'],decision:'Repair asset only',next_action:'CR review before testing'}]};
+recordModeStatus(modeRepair,'缺陷修复 · 返修中',['qa']);
+recordModeStatus({...modeRepair,handoffs:[]},'缺陷修复 · 审查阻断');
+for(const state of ['qa_failed','qa_conditional']){
+  const input=structuredClone(modeRepair);
+  input.state=state;
+  input.role_details={dev:{status:'running'},cr:{status:'pending'},qa:{status:'blocked'}};
+  Object.assign(input.handoffs[0],{from:'qa',to:'dev',state});
+  recordModeStatus(input,'缺陷修复 · 返修中',['dev']);
+  recordModeStatus({...input,handoffs:[]},'缺陷修复 · '+(state==='qa_failed'?'测试失败':'测试条件通过'));
 }
 plainStatusRoot.remove();
 for(const status of ['running','preparing','in_progress','working','active','started','started_working']){snapshot.state='ready_for_qa';snapshot.role_details.qa={status,subskills:[{name:'test-with-goal',status:'running',summary:'QA 记录'}]};window.renderSurveyCorpsTaskView(root,snapshot);const role=root.querySelector('[data-sc-role=qa]'),roleStyles=getComputedStyle(role),state=role.querySelector(':scope > summary .sc-task-view__role-state'),skillState=role.querySelector(':scope > summary .sc-task-view__role-subskill');activeRoleMotion[status]={active:role.classList.contains('is-active'),animation:roleStyles.animationName,borderColor:roleStyles.borderTopColor,statusMarked:state.classList.contains('is-status-running'),statusAnimation:getComputedStyle(state).animationName,statusDuration:getComputedStyle(state).animationDuration,statusGradient:getComputedStyle(state).backgroundImage,subskillAnimation:getComputedStyle(skillState).animationName,subskillMarked:skillState.classList.contains('is-status-running')};}
@@ -482,7 +521,22 @@ const telemetryLayout=(()=>{
   fixture.remove();
   return observed;
 })();
-const idle=root.querySelector('[data-sc-role=req]');const result={localeResults,localeLayout,telemetryLayout,terminalHandoffs,handoffFreshness,clickSelection,plainStatuses,projectFiles,projectUpdates,connectorFiles,absoluteFiles,emojiTiming,fileActivity,fileFrames,roleLines,listHeights,pulseFrames,pulseStatics,lineInteraction,lineSummary,summaryRemoval,partitions,dynamicLanes,leftTall,summaryTypography,roleTones,globalTones,roleColors,globalColors,activeRoleMotion,connectors,statusLayout,reduced,viewAnimation:getComputedStyle(view).animationName,activeAnimation:getComputedStyle(active,'::before').animationName,idleAnimation:getComputedStyle(idle,'::before').animationName,replay:active.classList.contains('is-manual-replay'),viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth};parent.postMessage({scVisualResult:result},'*');
+const modeLayouts=[];
+const modeLayoutRoot=root.cloneNode(true);
+modeLayoutRoot.removeAttribute('id');document.body.append(modeLayoutRoot);
+for(const [systemLocale,task_type,state,expected] of [
+  ['zh-CN','异常排查','dev_in_progress','异常排查 · 排查与修正中'],
+  ['en-GB','异常排查','dev_in_progress','Issue investigation · Investigating and correcting'],
+  ['zh-CN','需求澄清','qa_passed','需求澄清 · 完成核验中'],
+  ['en-GB','需求澄清','qa_passed','Requirements clarification · Verifying completion']
+]){
+  const input={view_id:'layout:mode',state,work_unit:{task_type,roles:[],git:{repository:'kyojin',branch:'codex/'+('branch-segment-'.repeat(12))},telemetry:{context:{input_tokens:50,window_tokens:100,observed_at_ms:Date.now()}}}},before=JSON.stringify(input);
+  window.renderSurveyCorpsTaskView(modeLayoutRoot,input,{systemLocale});
+  const section=modeLayoutRoot.querySelector('.sc-task-view'),status=section.querySelector('[data-sc-field=state]'),left=section.querySelector('.sc-task-view__header-left').getBoundingClientRect(),bar=status.parentElement.getBoundingClientRect(),box=status.getBoundingClientRect();
+  modeLayouts.push({expected,text:status.textContent,visible:box.width>0&&box.height>0,fits:section.scrollWidth<=section.clientWidth&&status.scrollWidth<=status.clientWidth+1&&status.scrollHeight<=status.clientHeight+1,viewportFits:section.getBoundingClientRect().right<=innerWidth+1,columnsSeparate:left.right<=box.left+1,statusAtRight:Math.abs(box.right-bar.right)<2,telemetryVisible:!section.querySelector('[data-sc-telemetry]').hidden,unchanged:before===JSON.stringify(input)});
+}
+modeLayoutRoot.remove();
+const idle=root.querySelector('[data-sc-role=req]');const result={modeStatuses,modeLayouts,localeResults,localeLayout,telemetryLayout,terminalHandoffs,handoffFreshness,clickSelection,plainStatuses,projectFiles,projectUpdates,connectorFiles,absoluteFiles,emojiTiming,fileActivity,fileFrames,roleLines,listHeights,pulseFrames,pulseStatics,lineInteraction,lineSummary,summaryRemoval,partitions,dynamicLanes,leftTall,summaryTypography,roleTones,globalTones,roleColors,globalColors,activeRoleMotion,connectors,statusLayout,reduced,viewAnimation:getComputedStyle(view).animationName,activeAnimation:getComputedStyle(active,'::before').animationName,idleAnimation:getComputedStyle(idle,'::before').animationName,replay:active.classList.contains('is-manual-replay'),viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth};parent.postMessage({scVisualResult:result},'*');
 </script></body></html>`;
 
 function readChromeResult(pagePath, profilePath, width, reduced = false) {
@@ -589,7 +643,7 @@ const wifiLabel=(count,level)=>"过去 60 分钟内最近 10 次已结束请求�
   assert.equal(result.provided.contextRemoved, true);
   assert.equal(result.provided.namesRemoved, true);
   assert.equal(result.provided.injectedElements, 0, "task summary and project MCPs must not inject HTML");
-  assert.deepEqual(result.removed, { headerText: "已完成", contextRemoved: true, namesRemoved: true, projectMcpsHidden: true, summary: "任务总结结果工作流结论：已完成", summaryTitle: "任务总结", summaryBodyNodes: 2 }, "removed metadata stays hidden while a terminal task retains its status conclusion when summary is absent");
+  assert.deepEqual(result.removed, { headerText: "任务完成", contextRemoved: true, namesRemoved: true, projectMcpsHidden: true, summary: "任务总结结果工作流结论：任务完成", summaryTitle: "任务总结", summaryBodyNodes: 2 }, "removed metadata stays hidden while a terminal task retains its status conclusion when summary is absent");
   assert.deepEqual(result.conclusionCases.map(item=>[item.name,item.visible,item.text]),[
     ['legacy-terminal',true,'任务总结结果工作流结论：任务完成'],
     ['finished-block',true,'任务总结结果本轮执行已结束：审查阻断，工作流未完成'],
@@ -642,6 +696,13 @@ const wifiLabel=(count,level)=>"过去 60 分钟内最近 10 次已结束请求�
       assert.deepEqual(content,{...expected,summary:"Preserve 原文",target:"修正 <sample> label",unchanged:true},scenario+" localizes interface labels while preserving authored text");
     }
     assert.deepEqual(observed.localeLayout,{visible:true,fits:true},"long English status and Git info fit together at each viewport");
+    assert.equal(observed.modeStatuses.length,40,"the six modes and their compatibility and repair cases must all execute");
+    for(const {expected,expectedActive,tone,...actual} of observed.modeStatuses){
+      assert.deepEqual(actual,{text:expected,mode:expected.includes(' · '),active:expectedActive,unchanged:true},expected+' follows the agreed phase and activity');
+      if(expected.endsWith('任务完成'))assert.equal(tone,'passed','mode completion uses the success color');
+    }
+    assert.equal(observed.modeLayouts.length,4);
+    for(const {expected,...actual} of observed.modeLayouts)assert.deepEqual(actual,{text:expected,visible:true,fits:true,viewportFits:true,columnsSeparate:true,statusAtRight:true,telemetryVisible:true,unchanged:true},expected+' fits beside long Git and telemetry metadata at '+mode.width+'px');
     assert.equal(observed.handoffFreshness.length,9);for(const item of observed.handoffFreshness){assert.deepEqual(item.paths,item.expected?['D:/workspace/requirements.md']:[],item.key+' renders only a current eligible delivery');assert.equal(item.unchanged,true,'handoff filtering preserves authoritative history');}
     assert.equal(observed.terminalHandoffs.length,19);for(const item of observed.terminalHandoffs){assert.deepEqual(item.paths,['ready_for_qa','paused','needs_user_confirm','blocked'].includes(item.state)?['D:/workspace/requirements.md']:[],item.state+' applies terminal-only delivery hiding');assert.equal(item.roles,2);assert.equal(item.arrows,1,'terminal transitions keep the role chain arrows');assert.equal(item.unchanged,true,'terminal hiding preserves delivery history');}
     assert.deepEqual(observed.clickSelection.map(item=>[item.key,item.selected]),[['default',[]],['hover',[]],['click-dev',['dev']],['click-cr',['cr']],['same-view',['cr']],['new-view',[]],['removed',[]]],"click selection is unique, persists only within the same view and clears for removed roles");
@@ -709,7 +770,7 @@ const wifiLabel=(count,level)=>"过去 60 分钟内最近 10 次已结束请求�
     for(const item of observed.summaryRemoval){
       assert.equal(item.unchanged,true,item.name+" retains authoritative next actions");assert.equal(item.nextAbsent,true,item.name+" omits next-action title and values in visible and reserve summaries");assert.equal(item.copiesEqual,true,item.name+" keeps visible and natural-size summary content identical");assert.equal(item.summaryVisible,true);assert.equal(item.fits,true);assert.equal(item.title,"任务总结",item.name+" retains the summary title");assert.equal(item.injectedElements,0,item.name+" renders supplied summary text safely");assert.equal(item.fallback,null,item.name+" must not generate fallback text");assert.deepEqual(item.groupStyles,Array.from({length:item.labels.length},()=>groupStyleExpected),item.name+" boxes every supplied group on all four sides");assert.deepEqual(item.reserveGroupStyles,item.groupStyles,item.name+" keeps hidden sizing group styles synchronized");
       if(item.name.startsWith("mixed-")){assert.equal(item.groupStyles.length,3);assert.deepEqual(item.labels,["结果","已验证","注意事项"]);assert.deepEqual(item.values,[["保留结果"],["保留验证"],["未验证：保留未验证","风险：保留风险"]]);assert.equal(item.fallback,null);}
-      else if(item.name==="verified-only"){assert.deepEqual(item.labels,["结果","已验证"]);assert.deepEqual(item.values,[["工作流结论：已完成"],["独立验证"]]);}else if(item.name==="entity-summary"){assert.deepEqual(item.labels,["结果"]);assert.deepEqual(item.values,[["&lt;img&gt; &amp; &quot; &#39;"]],"transport decoding must preserve literal entity text without recursive decoding");}else if(item.name==="literal-summary"||item.name==="unsafe-summary"){assert.deepEqual(item.labels,["结果"]);assert.deepEqual(item.values,[[item.name==="literal-summary"?"暂无总结":"<img src=x onerror=window.qaSummaryInjected=true>"]],item.name+" preserves explicit user text");}else if(["only-next-string","only-next-array","empty","whitespace"].includes(item.name)){assert.deepEqual(item.labels,["结果"]);assert.deepEqual(item.values,[["工作流结论：已完成"]]);}else{assert.deepEqual(item.labels,[]);assert.deepEqual(item.values,[]);assert.equal(item.bodyNodes,0,item.name+" leaves the absent summary body empty");assert.equal(item.contentText,"任务总结",item.name+" keeps only the title");}
+      else if(item.name==="verified-only"){assert.deepEqual(item.labels,["结果","已验证"]);assert.deepEqual(item.values,[["工作流结论：任务完成"],["独立验证"]]);}else if(item.name==="entity-summary"){assert.deepEqual(item.labels,["结果"]);assert.deepEqual(item.values,[["&lt;img&gt; &amp; &quot; &#39;"]],"transport decoding must preserve literal entity text without recursive decoding");}else if(item.name==="literal-summary"||item.name==="unsafe-summary"){assert.deepEqual(item.labels,["结果"]);assert.deepEqual(item.values,[[item.name==="literal-summary"?"暂无总结":"<img src=x onerror=window.qaSummaryInjected=true>"]],item.name+" preserves explicit user text");}else if(["only-next-string","only-next-array","empty","whitespace"].includes(item.name)){assert.deepEqual(item.labels,["结果"]);assert.deepEqual(item.values,[["工作流结论：任务完成"]]);}else{assert.deepEqual(item.labels,[]);assert.deepEqual(item.values,[]);assert.equal(item.bodyNodes,0,item.name+" leaves the absent summary body empty");assert.equal(item.contentText,"任务总结",item.name+" keeps only the title");}
       assert.deepEqual(item.focused,item.initial,item.name+" focus does not resize the view");assert.deepEqual(item.restored,item.initial,item.name+" returning to the summary does not resize the view");if(mode.width>560){assert.equal(item.hover.owner,undefined);assert.deepEqual(item.hover.size,item.initial,item.name+" role hover cannot replace the conclusion or resize the task view");}else assert.equal(item.hover,null);
     }
     if(mode.width>560){const item=observed.lineInteraction;assert.equal(item.hovered.owner,"cr");assert.ok(item.hovered.frameDelta.every(delta=>delta<=1),'running hover keeps the detail panel aligned with the shared role frame');assert.equal(item.hovered.focus,true);assert.equal(item.returned,"dev");assert.equal(item.focused.owner,"cr");assert.ok(item.focused.frameDelta.every(delta=>delta<=1),'running focus keeps the detail panel aligned with the shared role frame');assert.equal(item.focused.focus,true);}
@@ -726,8 +787,8 @@ const wifiLabel=(count,level)=>"过去 60 分钟内最近 10 次已结束请求�
       }
     }
     assert.ok(observed.partitions[2].height>observed.partitions[0].height,"long text expands the detail instead of clipping");assert.deepEqual(observed.summaryTypography,{title:"13px",heading:"11px",body:"13px"},"role title changes do not change task-summary typography");
-    assert.deepEqual(observed.plainStatuses.map(item=>item.text),['计划','计划','开发中','审查阶段','已完成','已完成','计划','未知状态'],"initial render, repeats, changes, aliases, view switches and invalid states publish the current wording");
-    assert.deepEqual(observed.plainStatuses.map(item=>item.tone.split('--').at(-1)),['pending','pending','active','waiting','completed','completed','pending','unknown'],"static global status retains semantic colors across all updates");
+    assert.deepEqual(observed.plainStatuses.map(item=>item.text),['计划','计划','开发中','审查阶段','任务完成','任务完成','计划','未知状态'],"initial render, repeats, changes, aliases, view switches and invalid states publish the current wording");
+    assert.deepEqual(observed.plainStatuses.map(item=>item.tone.split('--').at(-1)),['pending','pending','active','waiting','passed','passed','pending','unknown'],"static global status retains semantic colors across all updates");
     for(const item of observed.plainStatuses){assert.equal(item.children,0,"the global status contains only its current text");assert.equal(item.live,'polite');assert.equal(item.liveRegions,1,"only one current status is announced");assert.equal(item.animation,'none');assert.equal(item.animations,0,"status updates never create an outgoing animation");assert.deepEqual(item.pseudos,['none','none'],"status has no binder holes or decorative frame");assert.equal(item.border,'0px');assert.ok(Math.abs(item.height-43.2)<.1);assert.equal(item.git,'kyojin · codex/plain-status');assert.equal(item.nonOverlapping,true,"Git and status retain separate columns");assert.equal(item.unchanged,true);}
     assert.equal(observed.statusLayout.sameParent,true,"Git and global status share the same topbar");
     assert.ok(observed.statusLayout.topOffset<=1,"global status aligns to the top of the topbar");
