@@ -1,6 +1,6 @@
 # 语言、框架规范与 GitHub 脚手架来源
 
-观察日期：2026-10-24。本轮选定 10 类语言、每类 3 个不同 GitHub 项目，共 30 个脚手架、模板或生成的完整应用起点，实际读取 36 份构建及依赖管理文件。不能用教程、工具库或框架源码根构建文件代替三个脚手架；Drogon 计入的是其生成项目的 CMake 模板。
+2026-10-24 的脚手架调查选定 10 类语言、每类 3 个不同 GitHub 项目，共 30 个脚手架、模板或生成的完整应用起点，实际读取 36 份构建及依赖管理文件。不能用教程、工具库或框架源码根构建文件代替三个脚手架；Drogon 计入的是其生成项目的 CMake 模板。
 
 ## 读取与扩展规则
 
@@ -27,7 +27,7 @@
 
 ## 已集成框架及生态组件规范
 
-当前共 216 份 `.std`，其中 199 份位于 framework 目录；本次补漏新增 134 份。这是规范文件数量，聚合条目可覆盖多个组件，SDK、测试工具与兼容条目不计作独立框架数量。跨 JVM 语言复用 Java 正文。
+当前共 222 份 `.std`，其中 204 份位于 framework 目录。此前生态补漏新增 134 份，2026-12-12 的 PHP 补充新增 6 份。下表统计框架及生态组件规范，聚合条目可覆盖多个组件。跨 JVM 语言复用 Java 正文。
 
 | 语言 | 本次新增规范 | 当前规范 | 框架及生态组件入口 |
 |---|---:|---:|---|
@@ -41,6 +41,13 @@
 | cpp | 5 | 9 | [Drogon 标准](cpp/framework/drogon/drogon.std)、[gRPC C++ 标准](cpp/framework/grpc/grpc.std)、[GoogleTest / GoogleMock](cpp/framework/gtest/gtest.std)、[cpp-httplib](cpp/framework/httplib/httplib.std)、[oatpp 标准](cpp/framework/oatpp/oatpp.std)、[OpenTelemetry C++ / spdlog / Prometheus](cpp/framework/observability/observability.std)、[OpenCV](cpp/framework/opencv/opencv.std)、[Protobuf](cpp/framework/protobuf/protobuf.std)、[userver 标准](cpp/framework/userver/userver.std) |
 | typescript | 20 | 28 | [Angular 标准](typescript/framework/angular/angular.std)、[Ant Design Vue](typescript/framework/ant-design-vue/ant-design-vue.std)、[Antdv Next](typescript/framework/antdv-next/antdv-next.std)、[Apollo Server / GraphQL](typescript/framework/apollo/apollo.std)、[Axios / ioredis / 消息客户端](typescript/framework/axios/axios.std)、[ECharts / 图表](typescript/framework/echarts/echarts.std)、[Element Plus 标准](typescript/framework/element-plus/element-plus.std)、[Express](typescript/framework/express/express.std)、[InversifyJS](typescript/framework/inversify/inversify.std)、[Moleculer 标准](typescript/framework/moleculer/moleculer.std)、[Naive UI / Reka UI / VXE Table](typescript/framework/naive-ui/naive-ui.std)、[NestJS 标准](typescript/framework/nestjs/nestjs.std)、[Next.js 标准](typescript/framework/nextjs/nextjs.std)、[Nitro / H3](typescript/framework/nitro/nitro.std)、[Nuxt 标准](typescript/framework/nuxt/nuxt.std)、[Pinia](typescript/framework/pinia/pinia.std)、[Pino / Prometheus / OpenAPI](typescript/framework/pino/pino.std)、[React 标准](typescript/framework/react/react.std)、[React Hook Form](typescript/framework/react-hook-form/react-hook-form.std)、[RxJS / Socket.IO](typescript/framework/rxjs/rxjs.std)、[TDesign Vue Next](typescript/framework/tdesign/tdesign.std)、[Tiptap / ProseMirror](typescript/framework/tiptap/tiptap.std)、[Vite / VitePress / Tailwind CSS](typescript/framework/vite/vite.std)、[Vitest / Jest / Playwright](typescript/framework/vitest/vitest.std)、[Vue 标准](typescript/framework/vue/vue.std)、[Vue Router](typescript/framework/vue-router/vue-router.std)、[VueUse / Vue I18n](typescript/framework/vueuse/vueuse.std)、[Zod](typescript/framework/zod/zod.std) |
 | dart | 8 | 15 | [AutoRoute 标准](dart/framework/auto-route/auto-route.std)、[Bloc / Flutter Bloc 标准](dart/framework/bloc/bloc.std)、[Dio](dart/framework/dio/dio.std)、[Drift 标准](dart/framework/drift/drift.std)、[Flutter 标准](dart/framework/flutter/flutter.std)、[FlutterFire 标准](dart/framework/flutterfire/flutterfire.std)、[Freezed / json_serializable](dart/framework/freezed/freezed.std)、[GetIt](dart/framework/get-it/get-it.std)、[GoRouter](dart/framework/go-router/go-router.std)、[easy_localization / intl](dart/framework/localization/localization.std)、[Flutter 平台插件与本地存储](dart/framework/platform-plugins/platform-plugins.std)、[Riverpod 标准](dart/framework/riverpod/riverpod.std)、[RxDart / Flutter Hooks](dart/framework/rxdart/rxdart.std)、[Serverpod 标准](dart/framework/serverpod/serverpod.std)、[Mocktail / Patrol / Flutter 测试](dart/framework/test-stack/test-stack.std) |
+| php | 5 | 5 | [Composer](php/framework/composer/composer.std)、[Laravel](php/framework/laravel/laravel.std)、[Symfony](php/framework/symfony/symfony.std)、[ThinkPHP](php/framework/thinkphp/thinkphp.std)、[PHPUnit / Pest / PHPStan / Psalm](php/framework/test-stack/test-stack.std) |
+
+## PHP 支持补充
+
+2026-12-12 新增 PHP 语言入口与 5 份框架及工具规范，覆盖版本与扩展兼容、类型和数组语义、自动加载、事务、授权、队列及常驻进程隔离。先读 PHP 语言入口，再按实际采用组件联读上表对应规范。 [php.std](php/php.std)
+
+本次依据本仓库通用与专项规范整理，来源在各文件中记录。具体 API 与工具命令按业务项目锁定版本核对，验证范围为规范结构、UTF-8、本地链接和导航数量。上方三项目表记录 2026-10-24 的脚手架调查。 [general.std](general.std) · [security.std](security.std) · [database.std](database.std) · [logging.std](logging.std)
 
 ## 补漏依据与集成边界
 

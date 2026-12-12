@@ -104,9 +104,9 @@ REQ、DEV、CR、QA 分别负责需求、实现、静态审查和独立测试。
 | 类别 | 规范 |
 |---|---|
 | 通用与协作 | [通用原则](std/general.std)、[Git](std/git.std) |
-| 后端与系统语言 | [Java](std/java/java.std)、[Kotlin](std/kotlin/kotlin.std)、[Scala](std/scala/scala.std)、[Python](std/python/python.std)、[Go](std/go/go.std)、[Rust](std/rust/rust.std)、[C#](std/csharp/csharp.std)、[C++](std/cpp/cpp.std) |
+| 后端与系统语言 | [Java](std/java/java.std)、[Kotlin](std/kotlin/kotlin.std)、[Scala](std/scala/scala.std)、[Python](std/python/python.std)、[PHP](std/php/php.std)、[Go](std/go/go.std)、[Rust](std/rust/rust.std)、[C#](std/csharp/csharp.std)、[C++](std/cpp/cpp.std) |
 | 前端与跨端 | [前端通用](std/frontend.std)、[TypeScript](std/typescript/typescript.std)、[React](std/typescript/framework/react/react.std)、[Vue](std/typescript/framework/vue/vue.std)、[Angular](std/typescript/framework/angular/angular.std)、[Flutter](std/dart/framework/flutter/flutter.std) |
-| 后端框架 | [Spring](std/java/framework/spring/spring.std)、[FastAPI](std/python/framework/fastapi/fastapi.std)、[Django](std/python/framework/django/django.std)、[NestJS](std/typescript/framework/nestjs/nestjs.std) |
+| 后端框架 | [Spring](std/java/framework/spring/spring.std)、[FastAPI](std/python/framework/fastapi/fastapi.std)、[Django](std/python/framework/django/django.std)、[Laravel](std/php/framework/laravel/laravel.std)、[Symfony](std/php/framework/symfony/symfony.std)、[ThinkPHP](std/php/framework/thinkphp/thinkphp.std)、[NestJS](std/typescript/framework/nestjs/nestjs.std) |
 | 专项 | [API 设计](std/api-design.std)、[数据库](std/database.std)、[安全](std/security.std)、[日志](std/logging.std)、[DevOps](std/devops.std) |
 
 规则冲突时，按以下优先级处理：
