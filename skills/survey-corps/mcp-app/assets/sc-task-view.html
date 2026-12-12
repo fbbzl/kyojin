@@ -83,6 +83,7 @@
     .sc-task-view__summary-content ul { padding-left:18px; }
     .sc-task-view [hidden] { display:none !important; }
     .sc-task-view__connector { position:relative; flex:0 0 36px; width:12px; min-height:36px; margin:0 auto; color:var(--muted); transform-origin:top; }
+    .sc-task-view.is-finished .sc-task-view__connector { flex:1 1 36px; }
     .sc-task-view__connector::before { content:""; position:absolute; top:0; left:50%; width:2px; height:calc(100% - 9px); transform:translateX(-50%); background:currentColor; box-shadow:0 0 4px color-mix(in srgb,currentColor 35%,transparent); }
     .sc-task-view__connector::after { content:""; position:absolute; left:50%; bottom:3px; width:0; height:0; transform:translateX(-50%); border-left:4px solid transparent; border-right:4px solid transparent; border-top:7px solid currentColor; }
     .sc-task-view__connector.has-files { display:flex; flex-direction:column; justify-content:center; flex-basis:auto; width:100%; height:auto; padding:12px 0 18px; }
@@ -668,9 +669,10 @@
         node.scrollLeft=reading.scrollLeft;
       }
       function renderPreviewSize(root,copy) {
-        const role=previewRoleFor(root),source=role&&root.querySelector(`[data-sc-role="${role}"] > [data-sc-detail-body]`);
-        const copies=source?[cloneRoleDetail(source)]:[];
-        if (!role&&root.__scSummaryInPreview) copies.push(taskSummaryNode(root,copy));
+        const finished=root.__scSummaryInPreview,role=previewRoleFor(root);
+        const roles=finished?(root.__scSelectedRoles||[]).filter(selected=>root.__scRoleDetails?.[selected]?.status!=="pending"):[role].filter(Boolean);
+        const copies=roles.map(selected=>root.querySelector(`[data-sc-role="${selected}"] > [data-sc-detail-body]`)).filter(Boolean).map(cloneRoleDetail);
+        if (finished) copies.push(taskSummaryNode(root,copy));
         root.querySelector("[data-sc-preview-size]").replaceChildren(...copies);
       }
       function renderRolePreview(root,force=false,preserveFocus=true) {

@@ -381,7 +381,13 @@ assert.match(appTemplate, /sc-task-view__detail \{ display:grid; gap:16px; paddi
 assert.match(appTemplate, /data-sc-preview-size inert aria-hidden="true"/, "natural-size reserve copies must be inert and absent from the accessible tree");
 assert.match(appTemplate, /sc-task-view__preview-size \{[^}]*visibility:hidden; pointer-events:none/, "size reserve copies must never display or intercept a pointer");
 assert.match(appTemplate, /function cloneRoleDetail\(source\)/, "visible and natural-size detail copies share one clone helper");
-assert.match(appTemplate, /function renderPreviewSize\(root,copy\) \{\s*const role=previewRoleFor\(root\),source=role&&root\.querySelector\([\s\S]*?cloneRoleDetail\(source\)/, "size reserve copies must follow the previewed role instead of reserving every role's tallest detail");
+assert.match(appTemplate, /function renderPreviewSize\(root,copy\) \{\s*const finished=root\.__scSummaryInPreview,role=previewRoleFor\(root\);[\s\S]*?const roles=finished\?\(root\.__scSelectedRoles\|\|\[\]\)\.filter\(selected=>root\.__scRoleDetails\?\.\[selected\]\?\.status!=="pending"\):\[role\]\.filter\(Boolean\);/, "finished size reserves must include every non-pending role, while active tasks measure only the current preview");
+assert.match(appTemplate, /const copies=roles\.map\(selected=>root\.querySelector\(`\[data-sc-role="\$\{selected\}"\] > \[data-sc-detail-body\]`\)\)\.filter\(Boolean\)\.map\(cloneRoleDetail\);/, "each eligible role contributes its natural-size detail clone");
+assert.match(appTemplate, /if \(finished\) copies\.push\(taskSummaryNode\(root,copy\)\);/, "the finished summary contributes to the shared maximum natural height");
+assert.match(appTemplate, /root\.querySelector\("\[data-sc-preview-size\]"\)\.replaceChildren\(\.\.\.copies\);/, "all size reserves replace the contents of one hidden preview-size container");
+const rolePreviewRenderBody = appTemplate.match(/function renderRolePreview\(root,force=false,preserveFocus=true\) \{([\s\S]*?)\r?\n      \}\r?\n      function bindRolePreview/)?.[1];
+assert.ok(rolePreviewRenderBody, "the shared role preview renderer must remain available for panel identity checks");
+assert.match(rolePreviewRenderBody, /const body=root\.querySelector\("\[data-sc-preview-body\]"\);[\s\S]*?body\.replaceChildren\(preview\);/, "switching roles replaces content inside the same preview body");
 assert.match(appTemplate, /renderPreviewSize\(root,copyByLocale\[root\.lang\]\);/, "preview sizing must refresh when pointer or keyboard changes its owning role");
 const focusOutBody = appTemplate.match(/const onFocusOut=event=>\{([\s\S]*?)\};/)?.[1];
 assert.ok(focusOutBody, "the role focus-out handler must remain available for behavior checks");
