@@ -210,6 +210,32 @@ async function pointerExit(browser, zoom, width = 680, reduced = false) {
     assert.equal(selected.roleDetailsVisible, true, "selected finished role details are visible");
     assert.match(selected.roleDetailsText, new RegExp(role === "dev" ? "总结紧凑" : role === "cr" ? "最终实现" : "320/960"), "selected finished role renders its own task information");
     assert.ok(selected.frameDeltas.every(delta => Math.abs(delta) < 1.5), "selected role details align with the shared role-frame edges");
+    if (role === "dev" && width > 560) {
+      const nextSummary = frame.locator('[data-sc-role="cr"] > summary');
+      await nextSummary.hover();
+      await page.mouse.down();
+      try {
+        await page.waitForTimeout(40);
+        const pressed = await frame.locator("body").evaluate(() => measure());
+        assert.equal(pressed.owner, "dev", "holding the mouse on the next finished role preserves the current preview");
+        assert.equal(pressed.summaryVisible, false, "holding the mouse does not flash the task summary");
+      } finally {
+        await page.mouse.up();
+      }
+      const switched = await frame.locator("body").evaluate(() => measure());
+      assert.equal(switched.owner, "cr", "releasing the mouse selects the next finished role");
+      assert.equal(switched.summaryVisible, false, "the next role preview remains visible after release");
+      await frame.locator('[data-sc-role="qa"] > summary').hover();
+      await page.mouse.down();
+      await page.waitForTimeout(40);
+      assert.equal((await frame.locator("body").evaluate(() => measure())).owner, "cr", "a canceled role switch keeps the current preview while pressed");
+      await page.mouse.move(1100, 10, { steps: 5 });
+      await page.mouse.up();
+      await page.waitForTimeout(40);
+      const canceled = await frame.locator("body").evaluate(() => measure());
+      assert.equal(canceled.owner, null, "releasing outside the role lane clears the pending switch");
+      assert.equal(canceled.summaryVisible, true, "a canceled role switch restores the task summary");
+    }
     await frame.locator("body").evaluate(() => document.activeElement.blur());
     const restored = await stableSummary(frame);
     assert.deepEqual(restored.panel, before.panel, "finished role blur preserves the shared panel geometry");

@@ -760,8 +760,38 @@
           root.__scHoveredRole=null;
           renderRolePreview(root);
         };
+        const clearPendingRoleSwitch=()=>{
+          const pending=root.__scPendingRoleSwitch;
+          if (!pending) return;
+          document.removeEventListener("pointerup",onPointerEnd,true);
+          document.removeEventListener("pointercancel",onPointerEnd,true);
+          root.__scPendingRoleSwitch=null;
+        };
+        const onPointerDown=event=>{
+          if (!event.isPrimary||event.button!==0) return;
+          clearPendingRoleSwitch();
+          if (!root.__scSummaryInPreview||!root.__scClickedRole) return;
+          const target=event.target?.closest?.("[data-sc-role]"),focusedRole=roleFrom(document.activeElement);
+          if (!target||!lane.contains(target)||target.classList.contains("is-pending")||target.dataset.scRole===root.__scClickedRole||focusedRole!==root.__scClickedRole) return;
+          root.__scPendingRoleSwitch={from:root.__scClickedRole,to:target.dataset.scRole,pointerId:event.pointerId};
+          document.addEventListener("pointerup",onPointerEnd,true);
+          document.addEventListener("pointercancel",onPointerEnd,true);
+        };
+        const onPointerEnd=event=>{
+          const pending=root.__scPendingRoleSwitch;
+          if (!pending||pending.pointerId!==event.pointerId) return;
+          requestAnimationFrame(()=>{
+            if (root.__scPendingRoleSwitch!==pending) return;
+            clearPendingRoleSwitch();
+            if (root.__scClickedRole!==pending.from) return;
+            root.__scClickedRole=null;
+            root.querySelectorAll("details[data-sc-role]").forEach(node=>node.classList.remove("is-click-selected"));
+            renderRolePreview(root);
+          });
+        };
+        root.__scClearPendingRoleSwitch=clearPendingRoleSwitch;
         const onFocusIn=event=>{ const role=roleFrom(event.target); if (!role||role===root.__scFocusedRole) return; root.__scFocusedRole=role; renderRolePreview(root); };
-        const onFocusOut=event=>{ const from=roleFrom(event.target),to=roleFrom(event.relatedTarget),card=event.target.closest?.("[data-sc-role]"); if (!from||card?.contains(event.relatedTarget)) return; if (from===to&&!(card&&root.__scSummaryInPreview&&root.__scClickedRole===from)) return; root.__scFocusedRole=to; if (root.__scSummaryInPreview&&root.__scClickedRole===from) root.__scClickedRole=null; renderRolePreview(root); };
+        const onFocusOut=event=>{ const from=roleFrom(event.target),to=roleFrom(event.relatedTarget),card=event.target.closest?.("[data-sc-role]"),pending=root.__scPendingRoleSwitch,pointerSwitch=pending?.from===from&&pending.to===to; if (!from||card?.contains(event.relatedTarget)) return; if (from===to&&!(card&&root.__scSummaryInPreview&&root.__scClickedRole===from)) return; root.__scFocusedRole=to; if (root.__scSummaryInPreview&&root.__scClickedRole===from&&!pointerSwitch) root.__scClickedRole=null; renderRolePreview(root); };
         const onKeyDown=event=>{
           const card=event.target.closest?.("[data-sc-role]"),summary=card?.querySelector(":scope > summary");
           if (event.target===summary&&card.classList.contains("is-pending")&&event.key==="ArrowRight") {
@@ -796,7 +826,7 @@
           }
         };
         const listeners=[
-          ["pointerover",onPointerOver],["pointerout",onPointerOut],
+          ["pointerover",onPointerOver],["pointerout",onPointerOut],["pointerdown",onPointerDown],
           ["focusin",onFocusIn],["focusout",onFocusOut],
           ["keydown",onKeyDown]
         ];
@@ -804,6 +834,8 @@
         root.__scRolePreviewBound=true;
         root.__scRolePreviewCleanup=()=>{
           listeners.forEach(args=>lane.removeEventListener(...args));
+          clearPendingRoleSwitch();
+          root.__scClearPendingRoleSwitch=null;
           root.__scRolePreviewBound=false;
         };
       }
@@ -938,6 +970,7 @@
             return;
           }
           const role=summary.parentElement.dataset.scRole;
+          if (root.__scPendingRoleSwitch?.to===role) root.__scClearPendingRoleSwitch?.();
           root.__scClickedRole=root.__scSummaryInPreview&&root.__scClickedRole===role?null:role;
           root.querySelectorAll("details[data-sc-role]").forEach(node=>node.classList.toggle("is-click-selected",node.dataset.scRole===root.__scClickedRole));
           renderRolePreview(root);
