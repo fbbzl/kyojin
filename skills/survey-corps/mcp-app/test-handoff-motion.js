@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const template = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
 const script = template.match(/<script>([\s\S]*?)<\/script>/)[1];
 let reduced = false;
-const context = { window: {}, matchMedia: () => ({ matches: reduced }) };
+const context = { window: { addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: reduced }) };
 // Exercise the actual private implementation without adding a production test API.
 vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.testMotion={observeHandoff,animateHandoff,stateText};})();"), context);
 const { observeHandoff, animateHandoff, stateText } = context.window.testMotion;

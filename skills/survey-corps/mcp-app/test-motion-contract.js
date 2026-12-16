@@ -74,7 +74,7 @@ function motionNode() {
   };
   return node;
 }
-const context = { window: {}, document: { createElement: motionNode }, matchMedia: () => ({ matches: reduced }) };
+const context = { window: { addEventListener() {}, removeEventListener() {} }, document: { createElement: motionNode }, matchMedia: () => ({ matches: reduced }) };
 vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.testDetailReveal=bindDetailReveal;window.testRoleRipple=bindRoleRipple;})();"), context);
 function eventNode() {
   const listeners = new Map(), classes = new Set();
@@ -129,17 +129,30 @@ function rippleElement() {
 }
 context.document.createElement = rippleElement;
 const clickListeners = new Set();
+const previewPanel = motionNode();
+previewPanel.contains = () => false;
+previewPanel.classList.toggle = (name, selected) => selected ? previewPanel.classList.add(name) : previewPanel.classList.remove(name);
 const rippleRoot = {
+  __scSelectedRoles: ["dev", "cr"],
+  __scRoleDetails: { dev: { status: "running" }, cr: { status: "blocked" } },
+  __scResolvedActiveRole: "dev",
+  __scPreviewRole: "dev",
   addEventListener: (type, listener) => { if (type === "click") clickListeners.add(listener); },
   removeEventListener: (type, listener) => clickListeners.delete(listener),
   contains: node => summaries.includes(node),
-  querySelectorAll: () => roleCards,
+  querySelector: selector => { assert.equal(selector, "[data-sc-role-preview]"); return previewPanel; },
+  querySelectorAll: selector => {
+    if (selector === "details[data-sc-role]") return roleCards;
+    assert.equal(selector, "[data-sc-preview-link]");
+    return previewLinks;
+  },
 };
 const roleCards = ["dev", "cr"].map(role => {
   const node = motionNode(); node.dataset.scRole = role;
   node.classList.toggle = (name, selected) => selected ? node.classList.add(name) : node.classList.remove(name);
   return node;
 });
+const previewLinks = roleCards.map(card => ({ closest: () => card }));
 const summaries = roleCards.map(parentElement => ({
   parentElement,
   children: [],

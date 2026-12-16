@@ -7,9 +7,9 @@ const { startServer } = require("./test-stdio-helper");
 
 const template = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
 const script = template.match(/<script>([\s\S]*?)<\/script>/)[1];
-const context = { window: {} };
-vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.serialUnits={roleStatus,roleStates,resolveActiveRole};})();"), context);
-const { roleStatus, roleStates, resolveActiveRole } = context.window.serialUnits;
+const context = { window: { addEventListener() {}, removeEventListener() {} } };
+vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.serialUnits={roleStatus,roleStates,resolveActiveRole,roleNode,taskStatus,copyByLocale};})();"), context);
+const { roleStatus, roleStates, resolveActiveRole, roleNode, taskStatus, copyByLocale } = context.window.serialUnits;
 const roleStatusText = (value, locale = "zh-CN") => roleStatus(value, locale).label;
 
 assert.equal(roleStatusText("running"), "进行中");
@@ -23,8 +23,29 @@ assert.equal(roleStatusText(undefined), "状态未提供");
 assert.equal(roleStatusText("running", "en"), "In progress");
 assert.equal(roleStatusText(" RUNNING ", "en"), "Unknown status");
 assert.equal(roleStatusText(undefined, "en"), "Status unavailable");
-assert.doesNotMatch(template, /rolePhases|rolePhaseText|预审中|测试准备中|等待审查通过|测试中/);
+assert.doesNotMatch(template, /rolePhases|rolePhaseText/, "legacy role phase derivation must remain absent");
 assert.match(template, /state=roleStatus\(detail\.status,locale\)/, "role wording must use the exact reported status and selected locale");
+
+function roleElement(tagName) {
+  return { tagName, children: [], dataset: {}, classList: { toggle() {} },
+    get textContent() { return this.children.map(node => node.textContent).join(""); },
+    set textContent(value) { this.children = [{ textContent: value }]; },
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    setAttribute() {} };
+}
+context.document = { createElement: roleElement };
+for (const role of ["req", "dev", "cr", "qa"]) {
+  for (const [status, label] of [["pending", "待开始"], ["running", "进行中"], ["passed", "通过"], ["blocked", "阻断"], ["needs_user_confirm", "待用户确认"], ["preparing", "未知状态"], [undefined, "状态未提供"]]) {
+    const card = roleNode(role, { status }, null, null, "zh-CN", copyByLocale["zh-CN"]);
+    const [name, progress] = card.children[0].children;
+    const stateNode = progress.children.find(node => node.className?.includes("sc-task-view__role-state"));
+    assert.equal(name.children[0].textContent, role.toUpperCase(), "role titles must retain their role names");
+    assert.equal(stateNode.textContent, label, "role cards must render the reported role status without derived phase labels");
+    assert.doesNotMatch(card.textContent, /预审中|测试准备中|等待审查通过|测试中/, "role cards must not invent phase labels");
+  }
+}
+assert.equal(taskStatus({ state: "ready_for_qa", work_unit: { task_type: "功能开发" } }, "zh-CN", ["dev", "cr", "qa"], "qa").label, "功能开发 · 测试中", "the global task stage is distinct from each role's status");
 
 const details = { dev: { status: "passed" }, cr: { status: "running" }, qa: { status: "pending" } };
 assert.equal(resolveActiveRole(details, "ready_for_cr", ["dev", "cr", "qa"]), "cr");
