@@ -422,10 +422,10 @@
         node.textContent=valid?formatElapsed(value,copy.timeUnits):"";
         node.classList.toggle("sc-task-view__placeholder",!valid);
       }
-      function renderTaskMetrics(root,work,copy) {
+      function renderTaskMetrics(root,work,state,copy) {
         const metrics=asObject(work.metrics);
         setElapsed(root.querySelector('[data-sc-metric="task-elapsed"]'),metrics.elapsed_ms,copy);
-        const finished=root.__scSummaryInPreview;
+        const finished=finishedStatuses.has(normalizedStatus(state));
         root.querySelector('[data-sc-metric="task-elapsed"]').hidden=!finished;
         root.querySelector('[data-sc-task-elapsed-label]').hidden=!finished;
       }
@@ -1082,7 +1082,7 @@
         const summaryInPreview=isExecutionFinished(work,state,selectedRoles,details);
         if (root.__scSummaryInPreview!==summaryInPreview) root.__scClickedRole=null;
         root.__scSummaryInPreview=summaryInPreview;
-        renderTaskMetrics(root,work,copy);
+        renderTaskMetrics(root,work,state,copy);
         renderTaskTelemetry(root,work,locale,copy);
         root.__scDebugMode=asObject(options).debug===true;
         const playButton=root.querySelector("[data-sc-play-animation]");
