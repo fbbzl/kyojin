@@ -1,6 +1,6 @@
 # SC Agent Tree MCP App
 
-这是项目内、运行时零第三方依赖的 Node stdio MCP server。`snapshot.schema.json` 定义工具输入与快照结构校验规则；开发依赖 Ajv 用于生成独立校验器，插件运行不要求安装 Ajv。宿主按需启动 `server.js`，SC 状态更新通过 `show_sc_task_view` 传入当前 snapshot；Codex `thread` entrypoint 则以空参数调用同一工具。工具以 `_meta.ui.resourceUri` 绑定静态 `text/html;profile=mcp-app` resource，并以 `openai/ui` 的 `thread` entrypoint 声明 Codex 任务内入口。工具返回 `structuredContent.snapshot`；首次收到任务数据前额外返回 `structuredContent.empty_view=true`，UI bridge 据此保留加载态，不向任务快照写入内部标记。
+这是项目内、运行时零第三方依赖的 Node stdio MCP server。`snapshot.schema.json` 定义工具输入与快照结构校验规则；开发依赖 Ajv 用于生成独立校验器，插件运行不要求安装 Ajv。宿主按需启动 `server.js`，SC 状态更新通过 `show_sc_task_view` 传入当前 snapshot；Codex `thread` entrypoint 则以空参数调用同一工具。工具以 `_meta.ui.resourceUri` 绑定静态 `text/html;profile=mcp-app` resource。工具返回 `structuredContent.snapshot`；首次收到快照前的 `empty_view` 标记供 UI bridge 保留加载态，格式见下文。
 
 ## 任务视图行为
 

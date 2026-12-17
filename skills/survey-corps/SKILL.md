@@ -28,7 +28,10 @@ metadata:
 - `show_sc_task_view` 工具缺失、MCP App 资源无法加载或工具调用失败时，立即将当前工作单元标记为 `blocked`，停止启动角色或继续交接。阻断报告必须说明实际错误，恢复条件为安装并启用 `survey-corps-task-view` 插件、启用 MCP Apps，必要时重启宿主客户端并在新会话中确认该 tool 可用后重试。不得以任何降级视图绕过阻断。
 - 每次角色启动、交接、状态变化、风险或证据变化，以及真实当前操作文件切换时，必须再次调用同一 `show_sc_task_view` tool 更新快照。视图仅随这些明确的编排动作刷新，不声明自动事件订阅、后台轮询或平台原生实时同步。
 - 每个工作单元的 `work_unit.roles` 只列本轮实际执行的角色，不沿用历史工作单元的角色链，也不默认填写全部角色。已登记 Bug 的默认链路为 `dev -> cr -> qa`；只有仍存在会改变方案或验收的需求歧义、且本轮确实需要 REQ 收敛时才前置 `req`。清晰的功能请求直接从 `dev` 开始。参与顺序按“最小编排”的场景表确定，不忽略已确认的参与列表重新推断。复审更新原角色卡，不复制角色。
-- 创建或唤醒 subagent 与授予角色执行权分开：角色保持 `pending` 或 `blocked` 时可先创建或唤醒对应 subagent，仅核验交接；有交接时由接收方填写 `handoff_result`，编排者不得代填。接单期间不得开展角色准备、取证、修改或测试。满足交接与前置门禁后，授予角色执行权前，先提交包含该角色且其 `role_details.<role>.status=running` 的快照，并确认工具调用成功，再通知对应 subagent 开始角色工作。首次快照若在角色完成后才发送，服务端无法回算该角色此前的耗时；不得用任务总耗时推算角色耗时。
+- 创建或唤醒 subagent 与授予角色执行权分开：角色保持 `pending` 或 `blocked` 时可先创建或唤醒对应 subagent，仅核验交接；有交接时由接收方填写 `handoff_result`，编排者不得代填。
+  - 接单期间不得开展角色准备、取证、修改或测试。
+  - 满足交接与前置门禁后，授予角色执行权前，先提交包含该角色且其 `role_details.<role>.status=running` 的快照，并确认工具调用成功，再通知对应 subagent 开始角色工作。
+  - 首次快照若在角色完成后才发送，服务端无法回算该角色此前的耗时；不得用任务总耗时推算角色耗时。
 - MCP App 展示不是权威记录，也不能改变状态机、角色交接、完成门禁或 subagent-only 约束。权威记录仍是当前任务中的工作单元、交接和角色结论。
 
 ## 何时启动
@@ -58,9 +61,9 @@ QA 在 CR 通过后准备或修改独立测试资产；资产变化后按下方�
 调查兵团一旦被调用，所选择的每个角色都必须作为独立的真实 subagent 执行。调查兵团可以由当前代理负责编排、收集交接和汇总结果，但不得由当前会话代办角色工作。
 
 - 角色启动必须使用当前执行环境提供的真实 subagent/协作代理机制，不绑定特定宿主、客户端或具体工具名称；只要目标环境具备等价的 subagent 能力即可启动。普通新会话、独立任务等创建会话的机制，只有被平台明确标记为当前任务的 subagent 时才算角色 subagent。
-- 角色之间按本技能的交接协议传递工作单元和证据；子技能在所属角色的 subagent 内执行，不另行创建普通新会话。
+- 角色之间按本技能的交接协议传递工作单元和证据；子技能在所属角色的 subagent 内执行。
 - subagent 能力不可用、启动失败、角色无法独立接收任务或交接证据无法回收时，立即将调查兵团标记为 `blocked`，说明阻断原因和恢复条件。
-- 禁止为了继续推进而降级：当前代理内联执行、顺序模拟角色、仅输出角色口吻或自动创建普通新会话。
+- 禁止为了继续推进而降级：当前代理内联执行、顺序模拟角色或仅输出角色口吻。
 
 ## 最小编排
 
@@ -84,7 +87,7 @@ QA 在 CR 通过后准备或修改独立测试资产；资产变化后按下方�
 每个活跃角色先定义并更新最小工作单元，至少包含 `work_unit_id`、`target`（要交付的结果）、`roles`（本轮实际角色）和 `reference_version`（需求、代码、配置或依赖的当前基线），并按需填写 `environment`、`verified_scope`、`unverified_scope`、`acceptance`、`risks`、`evidence`、`next_action`；字段语义见“任务视图数据契约”。`evidence` 记录路径/行号、命令和结果、测试或事件 ID，不猜测 URL。
 
 - 结论按“观察 → 解释 → 边界 → 行动”表达；不能将局部、旧版本或其他环境的证据扩大为系统结论。
-- 需求、代码、配置、依赖、数据或环境变化时，只要影响旧结论，就让受影响的下游结论重新验证；不复用失效证据。
+- 基线或已有证据失效时不复用失效证据，受影响的下游结论按“交接与状态”重新验证。
 - 工作单元只记录会影响执行或结论的字段；时间敏感证据补充观察时间与有效期，高风险任务按“高风险门槛”补充门禁。不为模板完整度创建额外文档或空字段。
 
 高风险变更实施前，建立最小方案协议：`protocol_id`、版本、范围、契约/数据/安全影响、恢复路径、裁决者和 `draft | needs_user_confirm | confirmed | invalidated` 状态；未到 `confirmed` 不实施高风险变更。
@@ -109,9 +112,12 @@ QA 在 CR 通过后准备或修改独立测试资产；资产变化后按下方�
 
 场景链路由上表确定；只运行当前场景选择的角色。每次交接使用：
 
-开发场景状态为 `confirmed -> planned -> dev_in_progress -> ready_for_cr -> ready_for_qa -> qa_passed -> workflow_ready`；优化先由 `planned -> ready_for_cr` 建项，再进入 `dev_in_progress`，实施后复用 `ready_for_cr` 复审。QA 通过后由编排者核验门禁并将状态记为 `workflow_ready`。高风险事项尚待裁决时前置 `needs_user_confirm`；CR 阻断走 `cr_blocked -> ready_for_cr`，`qa_failed` 或 `qa_conditional` 按下文返修闭环处理，不能进入工作流完成。全局 `blocked` 的合法来源包括已确认的 P0/P1、未授权执行、任务视图 MCP 前置不可用，以及 subagent 能力不可用或交接证据无法回收。
+- 开发场景状态为 `confirmed -> planned -> dev_in_progress -> ready_for_cr -> ready_for_qa -> qa_passed -> workflow_ready`；优化先由 `planned -> ready_for_cr` 建项，再进入 `dev_in_progress`，实施后复用 `ready_for_cr` 复审。
+- QA 通过后由编排者核验门禁并将状态记为 `workflow_ready`。
+- 高风险事项尚待裁决时前置 `needs_user_confirm`；CR 阻断走 `cr_blocked -> ready_for_cr`，`qa_failed` 或 `qa_conditional` 按下文返修闭环处理，不能进入工作流完成。
+- 全局 `blocked` 的合法来源包括已确认的 P0/P1、未授权执行、任务视图 MCP 前置不可用，以及 subagent 能力不可用或交接证据无法回收。
 
-需求、实现、配置、依赖、迁移、契约、权限、安全、数据、测试证据或环境变化导致基线或已有证据失效时，进入 `needs_revalidation`，按最早失效环节计算 `resume_state`；同一基线下可通过补齐或澄清材料解决的字段未定义、矛盾或证据不足，使用 `handoff_result=needs_revision`，暂停交接但不改变工作流状态。本节全局 `blocked` 条件优先。
+需求、实现、配置、依赖、迁移、契约、权限、安全、数据、测试证据或环境变化导致基线或已有证据失效时，进入 `needs_revalidation`，按最早失效环节计算 `resume_state`；同一基线下可补齐材料解决的字段未定义、矛盾或证据不足，使用 `handoff_result=needs_revision`，暂停交接但不改变工作流状态。本节全局 `blocked` 条件优先。
 
 REQ-only 场景在 `planned` 下完成需求交付，将 `req` 标记为 `passed`，由编排者核验后进入 `workflow_ready`。需要新增角色或重新澄清需求时，新建 `work_unit_id` 与 `view_id`，记录来源工作单元、需求版本及失效证据；保留旧单元的历史基线，尚未完成的旧单元须先停止运行角色并将其置为 `pending`，再记为 `cancelled`。新单元从 `confirmed -> planned` 开始，按本轮角色链重新经过适用门禁；同一单元的 `needs_revalidation` 仅使用状态机已支持的 DEV/CR/QA `resume_state`，不得以 REQ 恢复值或修改既有角色链替代新单元。
 
@@ -166,7 +172,17 @@ CR 未通过时，实现及单元测试问题交 `dev` 处理，再回到 `ready
 
 当前 `functions.exec` 每会话只定义一次 helper，所有更新串行等待；`store` 保存静态源码字符串，不保存函数。工具名以当前声明为准；首次、显式重新展示或服务端重启后，把完整权威快照作为第三参数强制发送，后续仅传变化。摘要保留结论、证据保留定位，不把日志或源码复制进快照，也不裁剪上报历史。
 
-首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。只在主编排会话执行采集；首次和明确更新时读取，不单独刷新视图。若缓存路径未初始化，helper 从有效的绝对 `work_unit.project_root` 下定位仓库内 `skills/survey-corps/mcp-app` 采集器并在成功后缓存，不因初始化遗漏跳过采集。helper 更新含 `work_unit` 的快照时，用 `git rev-parse --show-toplevel --abbrev-ref HEAD` 读取本地仓库根目录和当前分支；快照只写入仓库目录名和非 detached 分支名，Git 命令失败时不保留 `work_unit.git`，也不从模型输出恢复。该读取只随快照更新发生，不轮询。采集器只输出同一条宿主观测中的输入量、窗口和时间，只采用最近 60 分钟内的上下文样本，压缩或过期观测不采用。采集器内部的 `context_invalidated` 仅用于告诉 helper 压缩已清除上下文，不得写入任务快照。采集失败或成功但未产生新观测时，helper 可沿用快照中仍处于 60 分钟窗口的上下文与请求样本；新观测按时间覆盖同类旧值，过期值移除，压缩标记立即清除旧上下文。请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。遥测展示由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 派生。
+- 首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。
+- 只在主编排会话执行采集；首次和明确更新时读取，不单独刷新视图。
+- 若缓存路径未初始化，helper 从有效的绝对 `work_unit.project_root` 下定位仓库内 `skills/survey-corps/mcp-app` 采集器并在成功后缓存，不因初始化遗漏跳过采集。
+- helper 更新含 `work_unit` 的快照时，用 `git rev-parse --show-toplevel --abbrev-ref HEAD` 读取本地仓库根目录和当前分支；快照只写入仓库目录名和非 detached 分支名，Git 命令失败时不保留 `work_unit.git`，也不从模型输出恢复。
+- 该读取只随快照更新发生，不轮询。
+- 采集器只输出同一条宿主观测中的输入量、窗口和时间，只采用最近 60 分钟内的上下文样本，压缩或过期观测不采用。
+- 采集器内部的 `context_invalidated` 仅用于告诉 helper 压缩已清除上下文，不得写入任务快照。
+- 采集失败或成功但未产生新观测时，helper 可沿用快照中仍处于 60 分钟窗口的上下文与请求样本；新观测按时间覆盖同类旧值，过期值移除，压缩标记立即清除旧上下文。
+- 请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。
+- 无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。
+- 遥测展示由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 派生。
 
 ```javascript
 store("sc-update", String.raw`async (viewId, change, initial) => {
@@ -277,7 +293,7 @@ work_unit:
   target:
   task_type:             # 可选；新快照填写上文六种规范工作模式之一，旧自由文本兼容
   roles: []
-  role_selection_reason: # 可选；编排者选择参与角色的原因
+  role_selection_reason: # 可选；编排者选择参与角色的原因，规则见“启动别名”
   scope: []              # 可选；工作范围，文本或列表
   summary:               # 可选；编排者填写的真实任务结果文本
   execution_finished:    # 可选；本轮执行已收尾，不代表工作流成功；恢复执行前清除
@@ -312,7 +328,6 @@ role_details:            # 可选，以 req/dev/cr/qa 为键
     subskills: []        # 可选；所属角色实际调用的子技能记录，格式见下文
 handoffs: []             # 权威交接记录，接收方填写接收结果
 ```
-编排者每次构建快照时，按当前场景填写规范 `task_type`、实际参与的 `roles` 和 `role_selection_reason`；角色选择规则见上文“启动别名”。
 
 `project_mcps` 只填写有当前项目初始化证据且本会话工具可用的 MCP 名称；缺少任一证据都不填写。不得填写地址、参数、密钥或未经确认的候选项。
 
