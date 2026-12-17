@@ -21,13 +21,13 @@ metadata:
 
 `sc` 只授权流程，不授权 AI 自行决定范围；超出用户明确要求的，先问再做。
 
-显式启动 `sc` 后，编排者必须立即为**当前任务**调用 `show_sc_task_view(snapshot)`。该工具由 `survey-corps-task-view` MCP Apps server 提供，将 `structuredContent.snapshot` 传给 `ui://survey-corps/task-view` MCP App，并由宿主在内嵌 iframe 中渲染 HTML/CSS/JavaScript。`req`、`dev`、`cr`、`qa` 共用该总视图入口。
+显式启动 `sc` 后，编排者必须立即为**当前任务**调用 `show_sc_task_view(snapshot)`。该工具由 `survey-corps-task-view` MCP Apps server 提供，`req`、`dev`、`cr`、`qa` 共用该总视图入口。
 
 - 任务视图只有一条渲染路径：`show_sc_task_view(snapshot) -> ui://survey-corps/task-view -> 宿主内嵌 iframe`。禁止创建、复制、打开或展示本地 HTML 可视化产物，禁止文本、Markdown、Mermaid 或其他替代任务视图。
 - 显式未完成的前序角色不得跳过，旧快照缺失历史状态仍兼容。服务端会校验每个快照的状态一致性并拒绝矛盾更新，规则见下文“任务视图数据契约”。展示由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 执行，职责边界见 [TASK-VIEW.md](TASK-VIEW.md)。
 - `show_sc_task_view` 工具缺失、MCP App 资源无法加载或工具调用失败时，立即将当前工作单元标记为 `blocked`，停止启动角色或继续交接。阻断报告必须说明实际错误，恢复条件为安装并启用 `survey-corps-task-view` 插件、启用 MCP Apps，必要时重启宿主客户端并在新会话中确认该 tool 可用后重试。不得以任何降级视图绕过阻断。
 - 每次角色启动、交接、状态变化、风险或证据变化，以及真实当前操作文件切换时，必须再次调用同一 `show_sc_task_view` tool 更新快照。视图仅随这些明确的编排动作刷新，不声明自动事件订阅、后台轮询或平台原生实时同步。
-- 每个工作单元的 `work_unit.roles` 只列本轮实际执行的角色，不沿用历史工作单元的角色链，也不默认填写全部角色。已登记 Bug 的默认链路为 `dev -> cr -> qa`；只有仍存在会改变方案或验收的需求歧义、且本轮确实需要 REQ 收敛时才前置 `req`。清晰的功能请求直接从 `dev` 开始。参与顺序由编排者按当前场景确定，例如常规 `dev -> cr -> qa`、优化 `cr -> dev -> qa`；不忽略已确认的参与列表重新推断。复审更新原角色卡，不复制角色。
+- 每个工作单元的 `work_unit.roles` 只列本轮实际执行的角色，不沿用历史工作单元的角色链，也不默认填写全部角色。已登记 Bug 的默认链路为 `dev -> cr -> qa`；只有仍存在会改变方案或验收的需求歧义、且本轮确实需要 REQ 收敛时才前置 `req`。清晰的功能请求直接从 `dev` 开始。参与顺序按“最小编排”的场景表确定，不忽略已确认的参与列表重新推断。复审更新原角色卡，不复制角色。
 - 创建或唤醒 subagent 与授予角色执行权分开：角色保持 `pending` 或 `blocked` 时可先创建或唤醒对应 subagent，仅核验交接；有交接时由接收方填写 `handoff_result`，编排者不得代填。接单期间不得开展角色准备、取证、修改或测试。满足交接与前置门禁后，授予角色执行权前，先提交包含该角色且其 `role_details.<role>.status=running` 的快照，并确认工具调用成功，再通知对应 subagent 开始角色工作。首次快照若在角色完成后才发送，服务端无法回算该角色此前的耗时；不得用任务总耗时推算角色耗时。
 - MCP App 展示不是权威记录，也不能改变状态机、角色交接、完成门禁或 subagent-only 约束。权威记录仍是当前任务中的工作单元、交接和角色结论。
 
@@ -39,15 +39,15 @@ metadata:
 
 ## 串行角色与交接
 
-同一工作单元按所选场景链路串行推进，同时最多一个角色处于 `running`。角色切换时，先结束当前角色的执行并记录真实结论，在同一快照中更新前一角色，再把接收角色设为 `running`；不得保留上一轮 running。CR 未通过时 QA 保持 `pending`，仅下述独立测试资产限定返修可启动；不得提前进行常规测试准备、异常复现或正式测试。优化可由 CR 先建项；未登记异常先由 DEV 调查，交 CR 通过后才进入 QA。
+同一工作单元按所选场景链路串行推进，同时最多一个角色处于 `running`。角色切换时，先结束当前角色的执行并记录真实结论，在同一快照中更新前一角色，再把接收角色设为 `running`；不得保留上一轮 running。CR 未通过时 QA 保持 `pending`，仅下述独立测试资产限定返修可启动；不得提前进行常规测试准备、异常复现或正式测试。
 
-QA 在 CR 通过后准备或修改独立测试资产，完成后先停止 QA，再将变化后的基线交 CR 复审，通过后才启动 QA 正式测试。返修交接统一要求 `work_unit_id`、`reference_version` 为与当前任务相同的非空字符串，`files` 为非空路径字符串数组，每项须通过文件条的本地路径校验（拒绝 URL、控制字符、UNC 和 `..` 路径段），`decision`、`next_action` 为非空字符串；不以用户临时例外代替此规则。
+QA 在 CR 通过后准备或修改独立测试资产；资产变化后按下方返修闭环先经 CR 复审。返修交接统一要求 `work_unit_id`、`reference_version` 为与当前任务相同的非空字符串，`files` 为非空路径字符串数组，每项须通过文件条的本地路径校验（拒绝 URL、控制字符、UNC 和 `..` 路径段），`decision`、`next_action` 为非空字符串；不以用户临时例外代替此规则。
 
 - CR 因独立测试资产阻断时，编排者保留任务 `state=cr_blocked`、CR 的 `status=blocked` 与 `blocker_type=test_assets`；由 CR 在最新一条交接中限定修复文件、原因和解除条件，QA 接收后仅修复指定资产，不执行正式测试或输出验收结论。交接为 `from=cr`、`to=qa`、`state=cr_blocked`、`handoff_result=accepted`。优化链的前序 CR 阻断后交 DEV 返修使用相同字段，`to=dev`。
 - QA 交 DEV 返修时，交接为 `from=qa`、`to=dev`、`state=qa_failed` 或 `qa_conditional`，所选 QA 保持 `blocked`；任务为对应状态，或 `needs_revalidation` 且 `resume_state=dev_in_progress`。此时旧 CR 结论可置为 `pending` 或保留实际 `blocked`，不保留失效的 `passed`；其他显式未完成前序角色仍须先完成，不新增角色状态。
-- 返修完成先停止返修角色、更新基线并将任务置为 `ready_for_cr`，CR 重新运行并通过后才进入 QA 正式测试；旧限定交接不授权新基线。返修也遵循单角色执行，再依次复审、复测。
+- 返修完成先停止返修角色、更新基线并将任务置为 `ready_for_cr`，CR 重新运行并通过后才进入 QA 正式测试；旧限定交接不授权新基线。
 
-角色通常按 `pending -> running -> passed` 推进，`passed` 表示工作完成并满足要求；无法推进时转为 `blocked`，用 `summary` 说明原因、`next_action` 说明解除条件，解除后 `blocked -> running` 返修。需用户决定时转为 `needs_user_confirm`，未获确认不得继续；用户回复后按实际条件回到 `pending`、`running` 或 `blocked`。暂停、取消属于任务状态，不增加角色状态；未参与角色不列入角色链。任务 `state` 表示阶段或整体结果，角色 `status` 表示执行状况，`handoff_result` 表示交接接收结果，三者不能互相替代。
+角色通常按 `pending -> running -> passed` 推进，`passed` 表示工作完成并满足要求；无法推进时转为 `blocked`，用 `summary` 说明原因、`next_action` 说明解除条件，解除后 `blocked -> running` 返修。需用户决定时转为 `needs_user_confirm`，未获确认不得继续；用户回复后按实际条件回到 `pending`、`running` 或 `blocked`。暂停、取消属于任务状态，不增加角色状态。任务 `state` 表示阶段或整体结果，角色 `status` 表示执行状况，`handoff_result` 表示交接接收结果，三者不能互相替代。
 
 角色等待用户执行并回传外部检查时，角色置为 `blocked`，对应子技能置为 `waiting_user`，并在 `summary`、`next_action` 说明等待内容与解除条件；这不属于 `needs_user_confirm`，除非还需要用户作决策。用户回传后，角色按实际条件转为 `running` 或继续 `blocked`。
 
@@ -55,12 +55,12 @@ QA 在 CR 通过后准备或修改独立测试资产，完成后先停止 QA，�
 
 ## Subagent-only 执行约束
 
-调查兵团一旦被调用，所选择的每个角色都必须作为独立的真实 subagent 执行。调查兵团可以由当前代理负责编排、收集交接和汇总结果，但不得由当前会话直接代办角色工作，也不得用普通新会话、独立任务或文字模拟角色来替代 subagent。
+调查兵团一旦被调用，所选择的每个角色都必须作为独立的真实 subagent 执行。调查兵团可以由当前代理负责编排、收集交接和汇总结果，但不得由当前会话代办角色工作。
 
-- 角色启动必须使用当前执行环境提供的真实 subagent/协作代理机制，不绑定特定宿主、客户端或具体工具名称；只要目标环境具备等价的 subagent 能力即可启动。普通新会话、独立任务或其他创建会话的机制不算角色 subagent，除非平台明确将其标记为当前任务的 subagent。
+- 角色启动必须使用当前执行环境提供的真实 subagent/协作代理机制，不绑定特定宿主、客户端或具体工具名称；只要目标环境具备等价的 subagent 能力即可启动。普通新会话、独立任务等创建会话的机制，只有被平台明确标记为当前任务的 subagent 时才算角色 subagent。
 - 角色之间按本技能的交接协议传递工作单元和证据；子技能在所属角色的 subagent 内执行，不另行创建普通新会话。
 - subagent 能力不可用、启动失败、角色无法独立接收任务或交接证据无法回收时，立即将调查兵团标记为 `blocked`，说明阻断原因和恢复条件。
-- 禁止降级为当前代理内联执行、顺序模拟角色、仅输出角色口吻，或为了继续推进而自动创建普通新会话。
+- 禁止为了继续推进而降级：当前代理内联执行、顺序模拟角色、仅输出角色口吻或自动创建普通新会话。
 
 ## 最小编排
 
@@ -75,9 +75,9 @@ QA 在 CR 通过后准备或修改独立测试资产，完成后先停止 QA，�
 | 已登记缺陷 | `dev -> cr -> qa` | `bug-fix`、`bug-cause`、`guide-debug`、`test-with-goal` |
 | 性能、容量、成本或资源效率优化 | `cr（建项） -> dev -> cr（复审） -> qa` | `optimize` |
 
-需求或影响不明且歧义会改变方案或验收时先由 `req` 收敛，再选择主场景；用户提出请求本身不构成启动 REQ 的理由。代码变更同时符合多行时，按缺陷修复、量化优化、受控重构、功能变更选择主链路；混合目标拆分工作单元并保留各自门禁。未登记异常由 `dev` 调查并按已确认范围修正，`qa` 核验反馈证据、复现和登记。
+用户提出请求本身不构成启动 REQ 的理由。代码变更同时符合多行时，按缺陷修复、量化优化、受控重构、功能变更选择主链路；混合目标拆分工作单元并保留各自门禁。未登记异常由 `qa` 核验反馈证据、复现和登记。
 
-高风险包括公共 API、权限、数据库或迁移、金额/事务和不可逆操作，是所有主场景的叠加门槛：需求或验收未确认时前置 `req`，实施前确认方案协议，不因风险等级替换缺陷、优化等主链路。
+高风险范围包括新模块，公共 API、数据库或迁移、权限、缓存/MQ、金额/事务、不兼容变化和不可逆操作，是所有主场景的叠加门槛：需求或验收未确认时前置 `req`，实施前建立方案协议，不因风险等级替换缺陷、优化等主链路。
 
 ## 共同约束
 
@@ -85,9 +85,9 @@ QA 在 CR 通过后准备或修改独立测试资产，完成后先停止 QA，�
 
 - 结论按“观察 → 解释 → 边界 → 行动”表达；不能将局部、旧版本或其他环境的证据扩大为系统结论。
 - 需求、代码、配置、依赖、数据或环境变化时，只要影响旧结论，就让受影响的下游结论重新验证；不复用失效证据。
-- 工作单元只记录会影响执行或结论的字段；时间敏感证据补充观察时间与有效期，高风险任务按下一节补充门禁。不为模板完整度创建额外文档或空字段。
+- 工作单元只记录会影响执行或结论的字段；时间敏感证据补充观察时间与有效期，高风险任务按“高风险门槛”补充门禁。不为模板完整度创建额外文档或空字段。
 
-新模块、公共 API、数据库、权限、事务、缓存/MQ 或不兼容变化实施前，建立最小方案协议：`protocol_id`、版本、范围、契约/数据/安全影响、恢复路径、裁决者和 `draft | needs_user_confirm | confirmed | invalidated` 状态；未到 `confirmed` 不实施高风险变更。
+高风险变更实施前，建立最小方案协议：`protocol_id`、版本、范围、契约/数据/安全影响、恢复路径、裁决者和 `draft | needs_user_confirm | confirmed | invalidated` 状态；未到 `confirmed` 不实施高风险变更。
 
 ## 图示对齐
 
@@ -118,13 +118,13 @@ REQ-only 场景在 `planned` 下完成需求交付，将 `req` 标记为 `passed
 ```yaml
 handoff:
   work_unit_id:
-  handoff_id:          # 可选；同一任务内唯一且稳定的交接标识
+  handoff_id:          # 可选；新建交接时分配，同一任务内唯一且稳定的交接标识
   from:
   to:
   state:
   handoff_result: pending | accepted | needs_revision | rejected
   reference_version:
-  files: []           # 可选；明确交接的文件路径字符串数组，不从摘要、证据或操作文件推断
+  files: []           # 可选；由交接方明确记录的文件路径字符串数组，不从摘要、证据或操作文件推断
   verified_scope: []
   unverified_scope: []
   evidence: []
@@ -133,7 +133,7 @@ handoff:
   next_action:
 ```
 
-- 角色切换时由独立 subagent 记录交接；同一角色连续执行子技能可复用工作单元，不新增角色交接。接收方填写 `handoff_result`；`needs_revision` 表示同一基线下材料需补齐或澄清，`rejected` 表示职责、授权或结论不可接受，并在 `decision` 中说明原因；基线失效进入 `needs_revalidation`，确认 P0/P1 进入 `blocked`。
+- 角色切换时由独立 subagent 记录交接；同一角色连续执行子技能可复用工作单元，不新增角色交接。接收方填写 `handoff_result`；`needs_revision` 表示同一基线下材料需补齐或澄清，`rejected` 表示职责、授权或结论不可接受，并在 `decision` 中说明原因。
 - 问题按所属资产派发：业务实现、配置、契约及实现单元测试归 `dev`；独立测试资产及其配置、fixture、测试预言机归 `qa`，测试环境或测试数据问题由 `qa` 处理或协调。未解决的一般阻断项保持其来源状态（如 `cr_blocked` 或 `qa_failed`）；进入全局 `blocked` 的条件见上文“交接与状态”的状态说明。
 - 角色边界：`req` 负责需求和验收标准；`dev` 负责实现、实现耦合的单元测试及恢复输入；`cr` 负责静态审查发现和复审；`qa` 负责独立正式测试、Bug 生命周期和验收结论。
 
@@ -146,7 +146,7 @@ handoff:
 - 当前范围内未关闭的 CR 阻断项、高风险项、QA 阻断 Bug 及其他角色阻断项均为零，验收退出标准全部满足。
 - 已选角色的工作与交接已完成；同步、发布或运行观察不属于完成门禁，见“外部操作边界”。
 
-CR 未通过时，实现及单元测试问题交 `dev` 处理，再回到 `ready_for_cr` 复审；独立测试资产问题按上述限定交接由 QA 返修，再回到 `ready_for_cr` 复审。QA 未通过时按资产归属处理；代码（含测试代码）、配置或契约改变后走 `ready_for_cr -> ready_for_qa`，复测原失败及受影响回归；仅恢复测试环境或数据且 CR 证据仍有效时可直接回到 `ready_for_qa`；禁止沿用失效的通过结论。
+CR 未通过时，实现及单元测试问题交 `dev` 处理，再回到 `ready_for_cr` 复审；独立测试资产问题按上述限定交接由 QA 返修。QA 未通过时按资产归属处理；代码（含测试代码）、配置或契约改变后走 `ready_for_cr -> ready_for_qa`，复测原失败及受影响回归；仅恢复测试环境或数据且 CR 证据仍有效时可直接回到 `ready_for_qa`。
 
 在已有授权和任务范围内持续推进上述闭环，不把“角色已执行一轮”“报告已生成”或“已列出待修问题”当作完成。无法继续时（例如缺少权限、环境、依赖或关键决策，或连续两轮修复后同一阻断仍无实质进展），停止重复尝试，保留实际阻断或待处理状态，报告阻断证据、已尝试动作和恢复条件；只能声明“工作流未完成”，不得宣布成功。用户暂停或取消也不算通过。
 
@@ -154,7 +154,7 @@ CR 未通过时，实现及单元测试问题交 `dev` 处理，再回到 `ready
 
 ## 外部操作边界
 
-用户或授权方负责代码同步、发布预检、生产发布及部署后运行观察。调查兵团不执行这些操作，也不把它们列为工作流完成门禁；若操作改变已审查或测试的代码基线，须从最早失效环节重新验证。
+用户或授权方负责代码同步、发布预检、生产发布及部署后运行观察。调查兵团不执行这些操作，也不把它们列为工作流完成门禁；若操作改变代码基线，进入 `needs_revalidation`。
 
 ## 任务视图
 
@@ -260,16 +260,16 @@ await update("sc-task-view:<work_unit_id>", snapshot => { snapshot.role_details.
 
 含 `work_unit` 的业务快照必须带已知 `state` 和 `roles`；首次校验阶段与角色一致性，后续同时校验阶段、角色跳转及不变的工作单元和角色顺序。暂停、等待、全局阻断或结束时须在同一快照停止角色。首次恢复暂停或补材料须给出 `resume_state`，已有会话按已保存的来源阶段恢复。`needs_revalidation` 必须声明最早失效阶段；基线变化也须进入复验或重新 CR。CR 阻断可先展示而未启动返修；恢复复审前必须观察到获授权的限定返修。无工作单元的旧纯视图仍兼容，已绑定任务仅允许纯暂停或等待控制，推进和结束必须发送完整快照。非法更新不会自动纠正状态，也不改变缓存、阶段记录或计时；服务重启后重新建立基线。
 
-`role_details.<role>.file_activity={previous?,current,next?}` 记录实际操作文件。新值须为真实系统绝对路径（盘符根路径或 POSIX 根路径），兼容旧仓库相对路径；拒绝 UNC、URL、控制字符及 `..` 段，不拼接工作区路径。只有编排者明确提供 `work_unit.project_root` 时才可据此识别项目根。子代理在文件操作开始或切换前通过协作消息向唯一快照写入者报告，操作完成后清除 `current`，`next` 只填写已确定的下一文件；同文件连续操作不重复上报。收到切换后立即更新快照，不扫描 mtime、不从摘要推断、不轮询。
+`role_details.<role>.file_activity={previous?,current,next?}` 记录实际操作文件。新值须为真实系统绝对路径（盘符根路径或 POSIX 根路径），兼容旧仓库相对路径；拒绝 UNC、URL、控制字符及 `..` 段，不拼接工作区路径。只有编排者明确提供 `work_unit.project_root` 时才可据此识别项目根。子代理在文件操作开始或切换前通过协作消息向唯一快照写入者报告，操作完成后清除 `current`，`next` 只填写已确定的下一文件；同文件连续操作不重复上报。收到切换后立即更新快照，不扫描 mtime、不从摘要推断。
 
-渲染由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 实现，职责边界见 [TASK-VIEW.md](TASK-VIEW.md)。以下样例只定义字段语义和来源，字段可选性以注释为准。
+以下样例只定义字段语义和来源，字段可选性以注释为准。
 ```yaml
 work_unit:
   work_unit_id:
   project_name:          # 可选；当前会话所属项目名称，不得猜测
   project_root:          # 可选；编排者明确提供的系统绝对项目根目录，供 Git、遥测采集和路径显示使用
   project_mcps: []       # 可选；当前项目已生效的 MCP 名称，由编排者明确提供，不读取本机配置
-  git:                  # 可选；快照更新 helper 直接读取本地仓库目录名和分支，不轮询
+  git:                  # 可选；快照更新 helper 直接读取本地仓库目录名和分支
     repository:         # 可选；仓库短名称字符串，不传本机路径或远端 URL
     branch:             # 可选；当前分支字符串，游离 HEAD 时省略
     commit:             # 可选；旧字段兼容保留
@@ -297,7 +297,7 @@ work_unit:
       observed_at_ms:
     request_samples: []   # 最近 60 分钟最多 10 条完整请求 {observed_at_ms, retried}；同一请求多次重试只计一次
     final_disconnect_at_ms: # 可选：仅已确认的连接断开时间，Unix 毫秒；之后的请求完成可证实恢复
-view_id:                 # 必填；稳定逻辑 ID，格式为 sc-task-view:<work_unit_id>，不是路径
+view_id:                 # 必填；同一工作单元始终使用的稳定逻辑 ID，格式为 sc-task-view:<work_unit_id>，不是路径、文件名或资源 URI，不用于定位本地产物
 state:                   # 必填；编排者计算的唯一当前状态，不由 handoffs 数组推断
 resume_state:            # needs_revalidation 或首次暂停/补材料时必填；声明恢复阶段
 role_details:            # 可选，以 req/dev/cr/qa 为键
@@ -320,8 +320,6 @@ MCP server 对含 object `work_unit` 的快照按当前服务会话自动累计�
 
 每当本轮执行结束时，编排者设置 `work_unit.execution_finished=true`，在结束快照中填写真实 `work_unit.summary`、验证范围和未验证范围，并先停止所有选中角色。该标记只表示本轮收尾，不代表工作流成功或满足完成门禁，也不改变任务状态、角色状态、计时终态或交接门禁；恢复执行前清除此字段。
 
-角色顺序和身份由编排者维护。每次新建交接填写当前 `work_unit_id` 并分配唯一、稳定的 `handoff_id`；同一交接由 `pending` 转为 `accepted` 时保留 ID，返工交接使用新 ID。交接文件由交接方明确记录，不从摘要、证据或操作文件推断。`handoffs` 是权威交接记录，视图派生不能替代接收结果或交接门禁。
+角色顺序和身份由编排者维护。同一交接由 `pending` 转为 `accepted` 时保留 `handoff_id`，返工交接使用新 ID。
 
 `role_details.<role>.subskills` 仅记录该角色本轮实际调用的子技能，状态沿用各子技能自身契约，不上报为角色状态。支持范围为 REQ 的 `align-with-visuals`、`grill-with-docs`；DEV 的 `tech-select`、`refactor-with-goal`、`bug-fix`、`bug-cause`、`guide-debug`、`optimize`；CR 的 `review-with-goal`；QA 的 `test-with-goal`、`guide-debug`。更新一项时保留其他调用记录，不补造历史。
-
-同一工作单元始终使用 `sc-task-view:<work_unit_id>` 作为 `view_id`。它是稳定逻辑标识，不是文件名、路径或资源 URI，也不用于定位本地产物。
