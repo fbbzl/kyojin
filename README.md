@@ -24,7 +24,7 @@ kyojin 是团队共用的工程标准和 AI 协作 Skill 集合。`std/` 定义�
 | 工程规范 | 同一团队的语言、框架和专项约束分散 | [std/](std/) |
 | 角色 Skills | AI 执行任务时职责、交付物和完成依据不清 | [skills/](skills/) |
 | Survey Corps | 多角色任务需要编排、交接和风险升级 | [协作协议](skills/survey-corps/SKILL.md) |
-| 协作任务视图 | 查看当前参与角色、状态、证据和风险 | [MCP App](skills/survey-corps/mcp-app/README.md) |
+| 协作任务视图 | 查看当前参与角色、状态、证据和风险 | [任务视图说明](skills/survey-corps/TASK-VIEW.md) |
 
 ## 快速开始
 
@@ -36,7 +36,15 @@ kyojin 是团队共用的工程标准和 AI 协作 Skill 集合。`std/` 定义�
 
 [codex-install.json](codex-install.json) 是完整安装清单，声明 Skills 和 `survey-corps-task-view` 插件。安装需要用户授权，必要时重新加载或重启 Codex。完整 SC 流程要求宿主支持真实独立子代理；任务视图还要求支持本地 marketplace plugin 和 MCP Apps，并可调用 `show_sc_task_view`。
 
-安装与故障排查见 [MCP App 说明](skills/survey-corps/mcp-app/README.md)。其中包含插件注册、更新、卸载和本地验证方式。
+### 任务视图插件的注册与更新
+
+任务视图插件 `survey-corps-task-view` 的注册、更新和卸载需要用户自行授权。本仓库不会改写 Codex 配置，也不会代为安装。
+
+安装前请确认 Codex Desktop 支持本地 marketplace plugin 与 MCP Apps；随后由用户自行从仓库根目录的 `.agents/plugins/marketplace.json` 的 `source: { "source": "local", "path": "./skills/survey-corps/mcp-app" }` 选择 `survey-corps-task-view`。该 path 相对 marketplace root（仓库根）解析。安装配置使用 `node`、plugin cwd 和相对 `server.js`，不依赖本机绝对路径。不要使用 `codex mcp add` 注册同名 server；若用户配置中已有同名旧项，应先由用户自行移除或改名，避免冲突。
+
+marketplace 将该插件标为 `AVAILABLE`、`ON_INSTALL` 和 `Productivity`；这些字段控制客户端的发现与安装流程，不构成运行时隔离保证。
+
+仓库提供一行引导命令：`& ([scriptblock]::Create((irm https://raw.githubusercontent.com/fbbzl/kyojin/main/tools/codex-bootstrap.ps1))) -Action Install`。它会自动克隆或更新本地仓库，再调用 `tools/codex-sctask-view.ps1` 完成生命周期操作。`Install` 注册并验证插件，`Update` 验证当前代码并提示重载，`Uninstall -Confirm` 移除本仓库 marketplace 注册。本地脚本卸载不调用 Git，也不要求 Node 或插件源码完整；若需离线卸载，直接运行本地脚本。两个入口均支持 `-WhatIf` 和 `-Confirm`；引导脚本统一确认一次，拒绝或预演不更新仓库、不写入注册。注册前验证失败不会留下新注册，同名来源冲突会明确拒绝。脚本不删除插件源代码，也不能代替 Codex Desktop 的宿主重载操作。不同 Codex Desktop 版本仍需单独确认宿主面板的视觉渲染。
 
 ### 开始一个任务
 
@@ -91,7 +99,13 @@ REQ、DEV、CR、QA 分别负责需求、实现、静态审查和独立测试。
 
 任务视图随明确的编排动作更新，显示实际参与角色及其状态、摘要、证据、风险和执行耗时。视图通过 MCP App 在宿主内呈现，不使用后台轮询；它不替代权威交接记录或验收结论。视图工具不可用时，SC 流程会阻断，需恢复插件能力后继续。
 
-协议与运行边界分别见 [Survey Corps Skill](skills/survey-corps/SKILL.md) 和 [MCP App 说明](skills/survey-corps/mcp-app/README.md)。
+协议见 [Survey Corps Skill](skills/survey-corps/SKILL.md)，展示实现见 [任务视图说明](skills/survey-corps/TASK-VIEW.md)。
+
+### 任务视图插件的运行边界
+
+- 状态更新时调用 `show_sc_task_view`，参数为 `{ "snapshot": <当前 SC 快照> }`。入口空参调用 `{}` 会恢复当前 server 会话最近一次收到的快照；首次收到快照前返回 `{ snapshot: { view_id: "sc-task-view:empty", state: "unknown" }, empty_view: true }`。`empty_view` 属于响应信封，不属于 snapshot；后续恢复或业务快照省略此字段。MCP App 资源 URI 为 `ui://survey-corps/task-view`；Codex 专用的 `openai/ui.thread` entrypoint 负责让宿主把该 App 暴露为当前任务的侧栏入口。该入口仅声明可供用户在任务内容 tab 手动打开，不保证更新工具调用后自动展开右侧面板。
+- 请求帧上限为 256 KiB，输入及加入耗时后的快照上限为 200 KiB（均按 UTF-8 字节计算，快照预算为响应封装预留空间）。超限会拒绝且不改变缓存和计时记录。快照仅接受 JSON object，`view_id` 必须是非空字符串，其余必填字段见 [snapshot.schema.json](skills/survey-corps/mcp-app/snapshot.schema.json)。
+- server 本身不联网、不写入磁盘，快照和计时记录仅在当前 server 进程内缓存，不启动后台服务。
 
 ## 工程规范
 
@@ -146,7 +160,16 @@ kyojin/
 pwsh -File skills/validate-skills.ps1
 ```
 
-修改任务视图或安装工具时，还应运行 [MCP App 说明](skills/survey-corps/mcp-app/README.md) 中对应的验证命令。结构校验不替代行为测试。
+修改任务视图或安装工具时，还应运行 `skills/survey-corps/mcp-app` 下的全部回归检查。它们覆盖快照结构、MCP 服务、状态约束和页面脚本的派生与交互，按名称顺序运行；仓库没有统一的 `test` script。结构校验不替代行为测试。
+
+```powershell
+pnpm --dir .\skills\survey-corps\mcp-app install --frozen-lockfile
+pnpm --dir .\skills\survey-corps\mcp-app check:snapshot-validator
+Get-ChildItem .\skills\survey-corps\mcp-app\test-*.js | ForEach-Object { node $_ }
+node .\tools\test-codex-lifecycle.js
+```
+
+该插件运行时不依赖第三方包；开发依赖 Ajv 只用于生成独立校验器。
 
 ## 许可证
 

@@ -109,6 +109,7 @@ function handle(id, method, params) {
       return !frameExceeded;
     };
     try {
+      // 快照只在容量检查和同步计时都成功后才提交：applySnapshot 返回 falsy、抛错、重入或返回 Promise 时，dispatch 不写入缓存和计时记录。
       const applySnapshot = () => elapsedTracker.update(hasSnapshot ? args.snapshot : latestSnapshot || EMPTY_SNAPSHOT, acceptSnapshot);
       if (hasSnapshot) {
         const result = workflowStateMachine.dispatch({ type: "SNAPSHOT_RECEIVED", snapshot: args.snapshot }, applySnapshot);
