@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { startServer } = require("./test-stdio-helper");
 
-const template = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
+const template = require("./task-view-template").readTaskViewTemplate();
 const script = template.match(/<script>([\s\S]*?)<\/script>/)[1];
 const context = { window: { addEventListener() {}, removeEventListener() {} } };
 vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.serialUnits={roleStatus,roleStates,resolveActiveRole,roleNode,taskStatus,copyByLocale};})();"), context);
@@ -65,6 +65,7 @@ const qaReady = { cr: { status: "passed" }, qa: { status: "running" } };
 assert.equal(resolveActiveRole(qaReady, "ready_for_qa", ["cr", "qa"]), "qa");
 assert.equal(resolveActiveRole({ qa: qaReady.qa }, "ready_for_qa", ["cr", "qa"]), null, "missing CR details must suppress QA");
 assert.equal(resolveActiveRole(qaReady, "ready_for_qa", ["qa"]), null, "unselected passed CR must not authorize QA");
+assert.equal(resolveActiveRole({ dev: {}, cr: { status: "passed" }, qa: { status: "running" } }, "ready_for_qa", ["dev", "cr", "qa"]), null, "missing prior role history must suppress the active-role highlight");
 
 const accepted = {
   view_id: "serial-status-regression",

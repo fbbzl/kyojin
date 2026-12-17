@@ -12,7 +12,7 @@ const chrome = [
   "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
 ].find(fs.existsSync);
 assert.ok(chrome, "Chrome is required for the independent handoff motion regression");
-const template = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
+const template = require("./task-view-template").readTaskViewTemplate();
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-handoff-behavior-"));
 const page = path.join(temp, "test.html");
 const ownedChrome = new Set();

@@ -2,15 +2,13 @@
 "use strict";
 
 // Minimal MCP stdio server; runtime schema validation uses generated local code.
-const fs = require("node:fs");
-const path = require("node:path");
+const { readTaskViewTemplate } = require("./task-view-template");
 const { createElapsedTracker } = require("./elapsed-tracker");
 const { createWorkflowStateMachine } = require("./workflow-state-machine");
 
 const APP_URI = "ui://survey-corps/task-view";
 const APP_MIME = "text/html;profile=mcp-app";
 const SYSTEM_LOCALE = Intl.DateTimeFormat().resolvedOptions().locale;
-const TEMPLATE_PATH = path.join(__dirname, "assets", "sc-task-view.html");
 const MAX_FRAME_BYTES = 256 * 1024;
 const MAX_SNAPSHOT_BYTES = 200 * 1024;
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-03-26", "2025-06-18", "2025-11-25"]);
@@ -34,9 +32,8 @@ function viewResponse(id, snapshot, message, emptyView = false) {
   if (emptyView) structuredContent.empty_view = true;
   return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: message }], structuredContent } };
 }
-function readTemplate() { return fs.readFileSync(TEMPLATE_PATH, "utf8"); }
 function appHtml() {
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body><main><p id="sc-task-view-loading" role="status" aria-live="polite">Loading task view...</p><div id="sc-task-view-root" hidden>${readTemplate()}</div></main><script>(()=>{
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body><main><p id="sc-task-view-loading" role="status" aria-live="polite">Loading task view...</p><div id="sc-task-view-root" hidden>${readTaskViewTemplate()}</div></main><script>(()=>{
     const root=document.getElementById("sc-task-view-root"),loading=document.getElementById("sc-task-view-loading"),initId="sc-ui-init",parentWindow=window.parent;
     const systemLocale=${JSON.stringify(SYSTEM_LOCALE)};
     loading.textContent=systemLocale.toLowerCase().startsWith("zh")?"正在加载任务视图…":"Loading task view...";

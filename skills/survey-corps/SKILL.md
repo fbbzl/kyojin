@@ -21,11 +21,10 @@ metadata:
 
 `sc` 只授权流程，不授权 AI 自行决定范围；超出用户明确要求的，先问再做。
 
-显式启动 `sc` 后，编排者必须立即为**当前任务**调用 `show_sc_task_view(snapshot)`。该工具由 `survey-corps-task-view` MCP Apps server 提供，将 `structuredContent.snapshot` 传给 `ui://survey-corps/task-view` MCP App，并由宿主在内嵌 iframe 中渲染 HTML/CSS/JavaScript。`req`、`dev`、`cr`、`qa` 不是独立总视图入口，而是该总视图内可展开的成员子视图。
+显式启动 `sc` 后，编排者必须立即为**当前任务**调用 `show_sc_task_view(snapshot)`。该工具由 `survey-corps-task-view` MCP Apps server 提供，将 `structuredContent.snapshot` 传给 `ui://survey-corps/task-view` MCP App，并由宿主在内嵌 iframe 中渲染 HTML/CSS/JavaScript。`req`、`dev`、`cr`、`qa` 共用该总视图入口。
 
 - 任务视图只有一条渲染路径：`show_sc_task_view(snapshot) -> ui://survey-corps/task-view -> 宿主内嵌 iframe`。禁止创建、复制、打开或展示本地 HTML 可视化产物，禁止文本、Markdown、Mermaid 或其他替代任务视图。
-- 角色卡严格按 `work_unit.roles` 中有效角色首次出现的原序自上而下展示，不按状态或固定角色表重排；不在角色链后渲染 SC 回流门禁。每个角色是可折叠任务卡，角色框展示状态、通过后的耗时和逐行排列的子技能调用名称，并随内容自然增高，详情仅展示摘要、必要证据和风险；状态机参考集、独立元数据面板、console 和 session log 不进入视图。
-- 渐进展示只自动展开一个当前活动角色，其余角色保持折叠；用户手动展开任一角色时也必须关闭其他角色，任何时刻最多显示一个详情区。角色严格串行执行，同时最多一个角色显式 `status=running`；QA 常规运行要求当前选中的 CR 显式 `status=passed`，独立测试资产限定返修按下文交接规则执行。显式未完成的前序角色不得跳过，旧快照缺失历史状态仍兼容。服务端对每个含 `work_unit.roles` 的快照先校验任务状态与角色状态一致性；首次有效快照建立基线，后续只接受合法阶段跳转，同一 `view_id` 的工作单元和角色顺序不可变。矛盾更新在缓存和计时前拒绝，保留最近有效快照；服务重启后重新建立基线。直接渲染此类旧快照时不高亮、自动展开或播放交接动效，不改写角色原始状态。没有显式 `running` 时，不高亮或自动展开任何角色；任务阶段不能推断角色执行。显式全局停止状态（与耗时停止规则一致）优先抑制活动提示和自动展开，即使角色仍残留活动状态。同一 `view_id` 且活动角色未变化时，保留有效的手动展开或全部折叠选择；切换任务或已展开角色被移除时，重新跟随当前活动角色。同任务刷新保留仍存在且可见的角色标题及预览正文焦点；不跨任务恢复焦点或抢占视图外焦点。
+- 角色严格串行执行，同时最多一个角色显式 `status=running`；QA 常规运行要求当前选中的 CR 显式 `status=passed`，独立测试资产限定返修按下文交接规则执行。显式未完成的前序角色不得跳过，旧快照缺失历史状态仍兼容；任务阶段不能推断角色执行。服务端对每个含 `work_unit.roles` 的快照先校验任务状态与角色状态一致性；首次有效快照建立基线，后续只接受合法阶段跳转，同一 `view_id` 的工作单元和角色顺序不可变。矛盾更新在缓存和计时前拒绝，保留最近有效快照；服务重启后重新建立基线。展示由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 执行，职责边界见 [TASK-VIEW.md](TASK-VIEW.md)。
 - `show_sc_task_view` 工具缺失、MCP App 资源无法加载或工具调用失败时，立即将当前工作单元标记为 `blocked`，停止启动角色或继续交接。阻断报告必须说明实际错误，恢复条件为安装并启用 `survey-corps-task-view` 插件、启用 MCP Apps，必要时重启宿主客户端并在新会话中确认该 tool 可用后重试。不得以任何降级视图绕过阻断。
 - 每次角色启动、交接、状态变化、风险或证据变化，以及真实当前操作文件切换时，必须再次调用同一 `show_sc_task_view` tool 更新快照。视图仅随这些明确的编排动作刷新，不声明自动事件订阅、后台轮询或平台原生实时同步。
 - 每个工作单元的 `work_unit.roles` 只列本轮实际执行的角色，不沿用历史工作单元的角色链，也不默认填写全部角色。已登记 Bug 的默认链路为 `dev -> cr -> qa`；只有仍存在会改变方案或验收的需求歧义、且本轮确实需要 REQ 收敛时才前置 `req`。清晰的功能请求直接从 `dev` 开始。参与顺序由编排者按当前场景确定，例如常规 `dev -> cr -> qa`、优化 `cr -> dev -> qa`；不忽略已确认的参与列表重新推断。复审更新原角色卡，不复制角色。
@@ -40,7 +39,7 @@ metadata:
 
 当前 `functions.exec` 每会话只定义一次 helper，所有更新串行等待；`store` 保存静态源码字符串，不保存函数。工具名以当前声明为准；首次、显式重新展示或服务端重启后，把完整权威快照作为第三参数强制发送，后续仅传变化。摘要保留结论、证据保留定位，不把日志或源码复制进快照，也不裁剪上报历史。
 
-首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。只在主编排会话执行采集；首次和明确更新时读取，不单独刷新视图。若缓存路径未初始化，helper 从有效的绝对 `work_unit.project_root` 下定位仓库内 `skills/survey-corps/mcp-app` 采集器并在成功后缓存，不因初始化遗漏跳过采集。helper 更新含 `work_unit` 的快照时，用 `git rev-parse --show-toplevel --abbrev-ref HEAD` 读取本地仓库根目录和当前分支；有效的绝对 `work_unit.project_root` 可作为工作目录，命令失败时退回会话工作目录。快照只写入仓库目录名和非 detached 分支名；Git 命令失败时不保留 `work_unit.git`，也不从模型输出恢复。该读取只随快照更新发生，不轮询。采集器只输出同一条宿主观测中的输入量、窗口和时间；最近 60 分钟内的上下文样本才显示，压缩或过期观测不显示。采集器内部的 `context_invalidated` 仅用于告诉 helper 压缩已清除上下文，不得写入任务快照。采集失败或成功但未产生新观测时，helper 可沿用快照中仍处于 60 分钟窗口的上下文与请求样本；新观测按时间覆盖同类旧值，过期值移除，压缩标记立即清除旧上下文。请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。浏览器报告离线或有较新的明确断连时显示灰色叉。浏览器恢复在线后取消设备离线提示，晚于断连的请求完成可以确认会话连接恢复。最近 10 个完整请求参与判色，少于 10 个保持灰色未知。重试比例 0–3 为绿、4–7 为黄、8–10 为红。无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。
+首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。只在主编排会话执行采集；首次和明确更新时读取，不单独刷新视图。若缓存路径未初始化，helper 从有效的绝对 `work_unit.project_root` 下定位仓库内 `skills/survey-corps/mcp-app` 采集器并在成功后缓存，不因初始化遗漏跳过采集。helper 更新含 `work_unit` 的快照时，用 `git rev-parse --show-toplevel --abbrev-ref HEAD` 读取本地仓库根目录和当前分支；快照只写入仓库目录名和非 detached 分支名，Git 命令失败时不保留 `work_unit.git`，也不从模型输出恢复。该读取只随快照更新发生，不轮询。采集器只输出同一条宿主观测中的输入量、窗口和时间，只采用最近 60 分钟内的上下文样本，压缩或过期观测不采用。采集器内部的 `context_invalidated` 仅用于告诉 helper 压缩已清除上下文，不得写入任务快照。采集失败或成功但未产生新观测时，helper 可沿用快照中仍处于 60 分钟窗口的上下文与请求样本；新观测按时间覆盖同类旧值，过期值移除，压缩标记立即清除旧上下文。请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。遥测展示由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 派生。
 
 ```javascript
 store("sc-update", String.raw`async (viewId, change, initial) => {
@@ -136,24 +135,24 @@ await update("sc-task-view:<work_unit_id>", snapshot => { snapshot.role_details.
 
 `role_details.<role>.file_activity={previous?,current,next?}` 记录实际操作文件。新值须为真实系统绝对路径（盘符根路径或 POSIX 根路径），兼容旧仓库相对路径；拒绝 UNC、URL、控制字符及 `..` 段，不拼接工作区路径。只有编排者明确提供 `work_unit.project_root` 时才可据此识别项目根。子代理在文件操作开始或切换前通过协作消息向唯一快照写入者报告，操作完成后清除 `current`，`next` 只填写已确定的下一文件；同文件连续操作不重复上报。收到切换后立即更新快照，不扫描 mtime、不从摘要推断、不轮询。
 
-任务视图只负责展示派生，具体呈现规则和 HTML JS 的职责见 [TASK-VIEW.md](TASK-VIEW.md)。以下样例定义字段语义；字段可选性以注释为准。
+渲染由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 实现，职责边界见 [TASK-VIEW.md](TASK-VIEW.md)。以下样例只定义字段语义和来源，字段可选性以注释为准。
 ```yaml
 work_unit:
   work_unit_id:
-  project_name:          # 可选；当前会话所属项目名称，UI 不展示，不得猜测
-  project_root:          # 可选；明确系统绝对根目录，仅用于三槽显示项目级路径，title 保留原路径
-  project_mcps: []       # 可选；当前项目已生效的 MCP 名称，由编排者明确提供；UI 左上角折叠展示，不读取本机配置
-  git:                  # 可选；快照更新 helper 直接读取本地仓库目录名和分支，不轮询；最左上角展示
+  project_name:          # 可选；当前会话所属项目名称，不得猜测
+  project_root:          # 可选；编排者明确提供的系统绝对项目根目录，供 Git、遥测采集和路径显示使用
+  project_mcps: []       # 可选；当前项目已生效的 MCP 名称，由编排者明确提供，不读取本机配置
+  git:                  # 可选；快照更新 helper 直接读取本地仓库目录名和分支，不轮询
     repository:         # 可选；仓库短名称字符串，不传本机路径或远端 URL
     branch:             # 可选；当前分支字符串，游离 HEAD 时省略
-    commit:             # 可选；旧字段兼容保留，UI 不展示
-    dirty:              # 可选；旧字段兼容保留，UI 不展示
+    commit:             # 可选；旧字段兼容保留
+    dirty:              # 可选；旧字段兼容保留
   target:
   task_type:             # 可选；新快照填写下文六种规范工作模式之一，旧自由文本兼容
   roles: []
   role_selection_reason: # 可选；编排者选择参与角色的原因
-  scope: []              # 可选；文本或列表，保留在快照中但不在视图展示
-  summary:               # 可选；任务总结的结果文本，与已验证、注意事项按有值分组展示
+  scope: []              # 可选；工作范围，文本或列表
+  summary:               # 可选；编排者填写的真实任务结果文本
   execution_finished:    # 可选；本轮执行已收尾，不代表工作流成功；恢复执行前清除
   reference_version:
   environment:
@@ -163,28 +162,28 @@ work_unit:
   risks: []
   evidence: []
   next_action:
-  metrics:                # 服务端自动填充 elapsed_ms；首次可提供实测基线，UI 展示任务累计耗时
-  telemetry:              # 可选；原顶栏的上下文用量与当前会话请求状态，旧快照缺字段时隐藏
+  metrics:                # 服务端自动填充 elapsed_ms；首次可提供实测基线
+  telemetry:              # 可选；主会话观测数据，由更新 helper 采集
     context:              # 最近一次主会话模型输入，input_tokens / window_tokens
       input_tokens:
       window_tokens:
       observed_at_ms:
     request_samples: []   # 最近 60 分钟最多 10 条完整请求 {observed_at_ms, retried}；同一请求多次重试只计一次
     final_disconnect_at_ms: # 可选：仅已确认的连接断开时间，Unix 毫秒；之后的请求完成可证实恢复
-view_id:                 # 必填；稳定逻辑 ID，格式为 sc-task-view:<work_unit_id>，UI 不展示
+view_id:                 # 必填；稳定逻辑 ID，格式为 sc-task-view:<work_unit_id>，不是路径
 state:                   # 必填；编排者计算的唯一当前状态，不由 handoffs 数组推断
 resume_state:            # needs_revalidation 或首次暂停/补材料时必填；声明恢复阶段
 role_details:            # 可选，以 req/dev/cr/qa 为键
   req:
     status:              # 可选；仅 pending/running/passed/blocked/needs_user_confirm；交接记录不能替代它
-    blocker_type:        # 可选；CR/QA 的 blocked 且精确为 bug 时显示虫子；CR 的 test_assets 标记独立测试资产阻断
+    blocker_type:        # 可选；阻断原因分类；CR 的 test_assets 标记独立测试资产阻断
     metrics:             # 服务端自动填充该角色 elapsed_ms；首次可提供实测基线
     summary:
     evidence: []
     risks: []
     next_action:
     subskills: []        # 可选；所属角色实际调用的子技能记录，格式见下文
-handoffs: []             # 权威交接记录；不在 UI 中逐条展示
+handoffs: []             # 权威交接记录，接收方填写接收结果
 ```
 编排者每次构建快照时，按当前场景填写规范 `task_type`、实际参与的 `roles` 和 `role_selection_reason`。每个工作单元只记录本轮实际角色，不沿用历史角色链。已登记 Bug 默认链路为 `dev -> cr -> qa`；只有会影响方案或验收的需求歧义仍存在且本轮需要 REQ 收敛时才前置 REQ。清晰的功能请求从 DEV 开始。
 
@@ -194,14 +193,14 @@ MCP server 对含 object `work_unit` 的快照按当前服务会话自动累计�
 
 结束快照由编排者填写真实 `work_unit.summary`、验证范围和未验证范围。`execution_finished=true` 只表示本轮执行已收尾，不代表成功或完成门禁；设置前必须停止所有角色，恢复执行前清除此字段。
 
-角色顺序和身份由编排者维护。每次新建交接填写当前 `work_unit_id` 并分配唯一、稳定的 `handoff_id`；同一交接由 `pending` 转为 `accepted` 时保留 ID，返工交接使用新 ID。交接文件由交接方明确记录，不从摘要、证据或操作文件推断。接收方填写 `handoff_result`，编排者不得代填。`handoffs` 是权威交接记录，不在 UI 中逐条展示；视图只按 [TASK-VIEW.md](TASK-VIEW.md) 派生有限的标签和动效。
+角色顺序和身份由编排者维护。每次新建交接填写当前 `work_unit_id` 并分配唯一、稳定的 `handoff_id`；同一交接由 `pending` 转为 `accepted` 时保留 ID，返工交接使用新 ID。交接文件由交接方明确记录，不从摘要、证据或操作文件推断。接收方填写 `handoff_result`，编排者不得代填。`handoffs` 是权威交接记录，视图派生不能替代接收结果或交接门禁。
 
 `role_details.<role>.subskills` 仅记录该角色本轮实际调用的子技能，状态沿用各子技能自身契约，不上报为角色状态。支持范围为 REQ 的 `align-with-visuals`、`grill-with-docs`；DEV 的 `tech-select`、`refactor-with-goal`、`bug-fix`、`bug-cause`、`guide-debug`、`optimize`；CR 的 `review-with-goal`；QA 的 `test-with-goal`、`guide-debug`。更新一项时保留其他调用记录，不补造历史。
 
 同一工作单元始终使用 `sc-task-view:<work_unit_id>` 作为 `view_id`。它是稳定逻辑标识，不是文件名、路径或资源 URI，也不用于定位本地产物。
 ## 何时启动
 
-每当本轮执行结束时，编排者设置 `work_unit.execution_finished=true` 并先停止所有选中角色；该标记只表示本轮收尾，不代表工作流成功或满足完成门禁，恢复执行前清除。视图在该标记或既有终态下默认展示任务总结。桌面端可显式激活角色卡查看详情，单纯悬停或移动焦点不会切换面板。`work_unit.summary` 缺失时以准确的当前状态作为结果，不推断通过、已完成或无风险。该字段不改变任务状态、角色状态、计时终态或交接门禁。
+每当本轮执行结束时，编排者设置 `work_unit.execution_finished=true` 并先停止所有选中角色；该标记只表示本轮收尾，不代表工作流成功或满足完成门禁，恢复执行前清除。该字段不改变任务状态、角色状态、计时终态或交接门禁。
 
 - 用户未明确启动 `sc` 时，任务需要两个及以上角色、明确交接、公共契约评估或风险升级才启动。
 - 用户未明确启动 `sc` 且任务只需单个角色时，直接使用对应 Skill，不启动调查兵团。
@@ -299,7 +298,7 @@ REQ-only 场景在 `planned` 下完成需求交付，将 `req` 标记为 `passed
 ```yaml
 handoff:
   work_unit_id:
-  handoff_id:          # 可选；同一任务内唯一且稳定；任务视图仅用它去重真实交接动效
+  handoff_id:          # 可选；同一任务内唯一且稳定的交接标识
   from:
   to:
   state:

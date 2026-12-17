@@ -15,7 +15,7 @@ assert.ok(executablePath, "Chrome or Edge is required for the SC pointer regress
 const rendererPath = "skills/survey-corps/mcp-app/assets/sc-task-view.html";
 const source = process.env.SC_POINTER_BASELINE
   ? spawnSync("git", ["show", process.env.SC_POINTER_BASELINE + ":" + rendererPath], { encoding: "utf8" })
-  : { status: 0, stdout: fs.readFileSync(path.join(__dirname, "assets/sc-task-view.html"), "utf8") };
+  : { status: 0, stdout: require("./task-view-template").readTaskViewTemplate() };
 assert.equal(source.status, 0, source.stderr);
 const template = source.stdout;
 // SC-UI-POINTER-001: recorded finished payload from the user-reported layout, excluding unused audit fields.

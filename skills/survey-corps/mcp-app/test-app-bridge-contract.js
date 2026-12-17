@@ -1,5 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { startServer } = require("./test-stdio-helper");
@@ -47,6 +48,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
 async function main() {
   const systemLocale = Intl.DateTimeFormat().resolvedOptions().locale;
   const html = await readResource();
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
+  const renderer = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.js"), "utf8");
+  assert.equal(scripts.length, 2, "the resource must embed one renderer followed by one host bridge");
+  assert.equal(scripts[0], renderer.replace(/<\/script/gi, "<\\/script"), "the MCP resource must execute the current renderer asset");
+  assert.doesNotMatch(html, /<script\b[^>]*\bsrc=/i, "the host iframe must not depend on relative script requests");
+  const rendererWindow = { addEventListener() {} };
+  vm.runInNewContext(scripts[0], { window: rendererWindow });
+  assert.equal(typeof rendererWindow.renderSurveyCorpsTaskView, "function", "the renderer must be available before the bridge initializes");
   const script = html.slice(html.lastIndexOf("<script>") + 8, html.lastIndexOf("</script>"));
   const failed = runBridge(script);
   assert.equal(failed.rendered.length, 0, "the app must not render an empty task before data arrives");

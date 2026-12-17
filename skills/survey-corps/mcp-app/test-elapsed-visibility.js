@@ -11,7 +11,7 @@ const { spawnSync } = require("node:child_process");
 const chrome = ["C:/Program Files/Google/Chrome/Application/chrome.exe",
   "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"].find(fs.existsSync);
 assert.ok(chrome, "Chrome is required for elapsed visibility validation");
-const template = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
+const template = require("./task-view-template").readTaskViewTemplate();
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "sc-elapsed-visibility-"));
 const page = path.join(evidence, "test.html");
 const harness = `<!doctype html><meta charset="utf-8"><body><button id="focus-reset" type="button" tabindex="-1" aria-hidden="true" style="position:fixed;left:-10000px;opacity:0"></button><main id="root">${template}</main><script>

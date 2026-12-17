@@ -6,7 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const root = __dirname;
-const html = fs.readFileSync(path.join(root, "assets", "sc-task-view.html"), "utf8");
+const html = require("./task-view-template").readTaskViewTemplate();
 const schema = JSON.parse(fs.readFileSync(path.join(root, "snapshot.schema.json"), "utf8"));
 
 assert.equal(schema.properties.work_unit.properties.execution_finished.type, "boolean");

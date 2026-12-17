@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const template = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
+const template = require("./task-view-template").readTaskViewTemplate();
 const script = template.match(/<script>([\s\S]*?)<\/script>/)[1];
 let reduced = false;
 const context = { window: { addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: reduced }) };
@@ -44,14 +44,14 @@ for (const status of [undefined, "pending", "passed", "blocked", "needs_user_con
   assert.equal(notRunning.event, null, String(status));
   assert.equal(observe(notRunning, snapshot([handoff()])).event, null, "later running must not backfill an animation");
 }
-assert.equal(observe(empty, snapshot([handoff()], { role_details: { cr: { status: "running" } } })).event.id, "h1");
+assert.equal(observe(empty, snapshot([handoff()], { role_details: { cr: { status: "running" } } })).event, null, "missing prior role history must suppress handoff motion");
 assert.equal(stateText("ready_for_cr", "zh-CN"), "审查阶段");
 assert.equal(stateText("ready_for_qa", "zh-CN"), "测试阶段");
 for (const status of ["pending", "running", "blocked", "needs_user_confirm", undefined]) {
   const qaHandoff = handoff("qa-start", { from: "cr", to: "qa" });
-  const invalid = observe(empty, snapshot([qaHandoff], { role_details: { cr: { status }, qa: { status: "running" } } }));
+  const invalid = observe(empty, snapshot([qaHandoff], { role_details: { dev: { status: "passed" }, cr: { status }, qa: { status: "running" } } }));
   assert.equal(invalid.event, null, "QA handoff requires passed CR: " + String(status));
-  const legal = snapshot([qaHandoff], { role_details: { cr: { status: "passed" }, qa: { status: "running" } } });
+  const legal = snapshot([qaHandoff], { role_details: { dev: { status: "passed" }, cr: { status: "passed" }, qa: { status: "running" } } });
   assert.equal(observe(invalid, legal).event, null, "opening the CR gate must not replay the consumed QA handoff");
   assert.equal(observe(empty, legal).event?.to, "qa", "a fresh legal CR to QA handoff may animate");
 }

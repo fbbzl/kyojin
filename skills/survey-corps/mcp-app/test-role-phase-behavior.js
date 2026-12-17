@@ -26,7 +26,7 @@ function chromeBehavior() {
     "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
   ].find(fs.existsSync);
   assert.ok(chrome, "Chrome is required for independent UI behavior validation");
-  const template = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
+  const template = require("./task-view-template").readTaskViewTemplate();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-serial-workflow-"));
   const page = path.join(temp, "test.html");
   const harness = `<!doctype html><html><body><main id="root">${template}</main><script>

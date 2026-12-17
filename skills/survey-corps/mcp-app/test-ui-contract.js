@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const appTemplate = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
+const appTemplate = require("./task-view-template").readTaskViewTemplate();
 const skillPath = path.join(__dirname, "..", "SKILL.md");
 const taskViewPath = path.join(__dirname, "..", "TASK-VIEW.md");
 const repositoryRoot = path.resolve(__dirname, "..", "..", "..");
@@ -146,8 +146,9 @@ for (const [state, details, expected] of [
   ...["paused", "waiting", "blocked", "needs_user_confirm", "completed", "workflow_ready", "skipped", "passed", "qa_success"].map(state => [state, validDetails, false]),
   ["planned", { dev: { status: "pending" } }, false],
   ["ready_for_cr", { dev: { status: "running" }, cr: { status: "running" } }, false],
-  ["ready_for_qa", { cr: { status: "pending" }, qa: { status: "running" } }, false],
-  ["ready_for_qa", { cr: { status: "passed" }, qa: { status: "running" } }, true],
+  ["ready_for_qa", { dev: { status: "passed" }, cr: { status: "pending" }, qa: { status: "running" } }, false],
+  ["ready_for_qa", { dev: { status: "passed" }, cr: { status: "passed" }, qa: { status: "running" } }, true],
+  ["ready_for_qa", { cr: { status: "passed" }, qa: { status: "running" } }, false],
 ]) {
   renderWorkflowMotion(laneRoot, selectedRoles, resolveActiveRole(details, state, selectedRoles), state);
   assert.equal(laneFrame.hidden, false, "selected role chains retain their frame");
@@ -274,7 +275,8 @@ assertSkillMatch(/project_mcps: \[\].*当前项目已生效的 MCP 名称/, "sna
 assertTaskViewMatch(/不猜测或读取本机项目配置/, "project MCP display must not scan local host configuration");
 assert.doesNotMatch(appTemplate, /@media \(max-width:560px\)[^\r\n]*\.sc-task-view__(?:header|topbar) \{/, "narrow screens must retain the same two-column Git and status layout");
 assert.match(appTemplate, /header-controls:has\(> button\[hidden\]\) \{ display:none; \}/, "hidden debug controls must not reserve an empty toolbar row");
-assertSkillMatch(/project_name:\s+# 可选；当前会话所属项目名称，UI 不展示，不得猜测/, "the optional project name must remain in the snapshot contract without rendering");
+assertSkillMatch(/project_name:.*当前会话所属项目名称.*不得猜测/, "the snapshot contract must keep project name provenance explicit");
+assert.doesNotMatch(appTemplate, /data-sc-field="project_name"/, "project names must stay out of the rendered fields");
 assert.doesNotMatch(appTemplate, /data-sc-agent-name|sc-task-view__agent-name/, "subagent names must not render in role cards");
 assert.match(appTemplate, /data-sc-play-animation[^>]*\bhidden\b/, "animation replay is a hidden debug control by default");
 assert.doesNotMatch(appTemplate, /data-sc-subskill|data-sc-preview-subskill|sc-task-view__subskills|sc-task-view__size-subskill|subskillNode|renderSubskills|syncPreviewSubskills/, "detail views must not retain removed subskill DOM, controls or mirror logic");
@@ -433,7 +435,8 @@ assert.match(appTemplate, /if \(running\) running\.running=true;\s*return \[\.\.
 assert.doesNotMatch(appTemplate, /data-sc-field="resume_state"|data-sc-state-reference|复验入口/, "minimal UI must not render the state machine or resume_state");
 assertTaskViewMatch(/状态机、复验字段和 `resume_state` 不进入视图/, "task view contract must keep the state machine and resume_state out of the UI");
 assertSkillDoesNotMatch(/needs_revalidation` 时必须展示 `resume_state`/, "skill must not require resume_state rendering");
-assertSkillMatch(/handoffs: \[\].*权威交接记录.*不在 UI 中逐条展示/, "skill must keep handoffs authoritative but out of the minimal UI");
+assertSkillMatch(/handoffs: \[\].*权威交接记录/, "the snapshot contract must keep handoffs authoritative");
+assertTaskViewMatch(/完整交接记录.*不作为独立面板展示/, "full handoff records must remain outside the minimal view");
 assertSkillDoesNotMatch(/handoffs: \[\].*每条均展示|handoffs?.*(session log|Session log|逐条展示其自身)/, "skill must not require handoff or session-log rendering");
 assert.match(appTemplate, /if \(index\) \{ const connector=document\.createElement\("span"\);.*dataset\.scConnectorFrom=selectedRoles\[index-1\]; connector\.dataset\.scConnectorTo=role/s, "decorative connectors must connect roles only, without an arrow from task context");
 assert.match(appTemplate, /\.sc-task-view__workspace \{ display:grid; grid-template-columns:minmax\(0,1fr\) minmax\(0,3fr\);/, "desktop workspace must place a quarter-width role lane left of its detail preview");

@@ -12,7 +12,7 @@ const browser = [process.env.SC_BROWSER_PATH,
 ].filter(Boolean).find(fs.existsSync);
 assert.ok(browser, "Chrome or Edge is required for the SC UI behavior regression test");
 
-const template = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.html"), "utf8");
+const template = require("./task-view-template").readTaskViewTemplate();
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-ui-behavior-"));
 const page = path.join(temp, "test.html");
 const profile = path.join(temp, "chrome-profile");
@@ -20,7 +20,7 @@ const snapshot = {
   view_id: "sc-task-view:QA-SC-MOTION-001",
   state: "ready_for_cr",
   work_unit: { work_unit_id: "QA-SC-MOTION-001", target: "accordion rerender", reference_version: "748c46b", roles: ["req", "dev", "cr", "qa"] },
-  role_details: { req: { status: "passed", progress: "25" }, cr: { status: "running", progress: 120 }, qa: { status: "pending", progress: -25 } },
+  role_details: { req: { status: "passed", progress: "25" }, dev: { status: "passed" }, cr: { status: "running", progress: 120 }, qa: { status: "pending", progress: -25 } },
   handoffs: [],
 };
 const harness = `<!doctype html><html><body><main id="root">${template}</main><script>
