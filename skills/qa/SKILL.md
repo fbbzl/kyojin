@@ -66,25 +66,20 @@ Bug 按 `open -> assigned -> fixed -> retest -> closed` 流转，复测失败进
 
 用例必须标注需求或风险来源，并包含前置条件、步骤、预期结果和优先级；测试代码必须实际运行，不能以空壳覆盖率作为证据。
 
-测试报告至少包含：
+测试报告只记录测试结果；工作单元身份、代码基线、环境、通用证据和风险复用 `survey-corps` 交接字段：
 
 ```yaml
 test_report:
-  work_unit_id:
-  code_version:
-  observed_at:
-  valid_until:
-  environment:
   tested_scope: []
   untested_scope: []
-  blocked_scope: []
-  evidence: []
   cases: []
   bugs: []
-  residual_risks: []
+  evidence: []
   conclusion: pass | conditional | blocked
   next_action:
 ```
+
+只有结论确实受时间影响时才补充 `observed_at` 和 `valid_until`；阻断范围写入对应 `bugs` 或 `untested_scope`，剩余风险写入公共 `risks`，不再单独复制字段。`conditional` 还必须在公共交接中记录接受人、补偿控制、有效期和复查条件。
 
 结论与交接状态必须一一对应，并绑定当前版本和环境：
 
@@ -103,4 +98,4 @@ test_report:
 
 ## 输出与交接
 
-测试计划、需求-用例追踪、测试用例与结果、反馈/Bug/复测记录、功能测试报告、验收结论和未测风险；在调查兵团的代码改动场景中，同一最终基线的 CR 证据有效、`conclusion=pass` 且 QA 交接状态为 `qa_passed` 后交给编排者核验完成门禁。测试结论和未测风险交付给用户或授权方；本角色仅补充 `test_scope`、`test_results`、`bug_retest`、`acceptance_conclusion`、`untested_risks`。
+测试计划、需求-用例追踪、测试用例与结果、反馈/Bug/复测记录、功能测试报告、验收结论和未测风险；在调查兵团的代码改动场景中，同一最终基线的 CR 证据有效、`conclusion=pass` 且 QA 交接状态为 `qa_passed` 后交给编排者核验完成门禁。测试结论和未测风险交付给用户或授权方；本角色只补充实际存在的 `tested_scope`、`untested_scope`、`cases`、`bugs`、`evidence`、`conclusion` 和 `next_action`。

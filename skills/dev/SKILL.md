@@ -83,26 +83,20 @@ metadata:
 
 API 交付清单至少写明用途、请求/响应、错误码、权限、幂等性、消费者、变更类型和 `dev_status`。数据库交付清单至少写明表/索引、迁移顺序、并行兼容、锁与慢查询风险、数据校验和回滚/补偿。
 
-高风险开发交付证据：
+开发交付只记录实现相关证据；工作单元身份、基线、环境和命令结果复用 `survey-corps` 交接字段。高风险或确实涉及对应内容时再补充契约与恢复信息：
 
 ```yaml
 delivery_evidence:
-  work_unit_id:
-  updated_at:
-  source_requirement_ids: []
   source_commit:
-  dependency_lock:
-  build_command:
-  build_output:
-  developer_test_command:
-  developer_test_output:
-  artifact_hash:
-  environment_matrix: []
-  api_consumers: []
-  migration_rehearsal:
-  rollback_validation:
-  evidence_locations: []
+  source_requirement_ids: []
+  changed_files: []
+  affected_files: []
+  implementation_evidence: []
+  contract_summary:
+  migration_or_recovery:
 ```
+
+`source_commit` 和 `source_requirement_ids` 只在需要绑定代码或需求基线时填写；`implementation_evidence` 合并构建、静态检查、实现单元测试、产物和定位信息；仅 API、数据库、异步流程或明确恢复风险相关时填写 `contract_summary` 或 `migration_or_recovery`。不为没有发生的验证创建空字段。
 
 涉及持久化、生产行为、异步流程、不可逆操作或明确恢复风险时，恢复方案必须给出执行步骤、触发条件、责任人和演练/验证记录；无法验证时只能作为未关闭风险交接。
 
