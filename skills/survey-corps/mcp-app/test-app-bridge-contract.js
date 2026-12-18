@@ -1,5 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
+const { testWorkUnit } = require("./test-work-unit-fixture");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -39,6 +40,10 @@ function runBridge(script) {
       rendered.push({ snapshot, systemLocale: locale });
     },
   };
+  window.renderSurveyCorpsTaskView.resolveLocale = locale => {
+    if (!/^zh|^en/i.test(locale)) throw new RangeError("Task view requires a supported system locale");
+    return /^zh/i.test(locale) ? "zh-CN" : "en";
+  };
   vm.runInNewContext(script, { window, document: { documentElement, getElementById: id => id === "sc-task-view-loading" ? loading : root } });
   return { messages, rendered, documentElement, root, loading, receive: (data, source = parent) => listeners.message({ source, data }) };
 }
@@ -49,7 +54,7 @@ async function main() {
   const systemLocale = Intl.DateTimeFormat().resolvedOptions().locale;
   const html = await readResource();
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
-  const renderer = fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.js"), "utf8");
+  const renderer = [fs.readFileSync(path.join(__dirname, "workflow-policy.js"), "utf8"), fs.readFileSync(path.join(__dirname, "assets", "sc-task-view.js"), "utf8")].join("\n");
   assert.equal(scripts.length, 2, "the resource must embed one renderer followed by one host bridge");
   assert.equal(scripts[0], renderer.replace(/<\/script/gi, "<\\/script"), "the MCP resource must execute the current renderer asset");
   assert.doesNotMatch(html, /<script\b[^>]*\bsrc=/i, "the host iframe must not depend on relative script requests");
@@ -72,7 +77,7 @@ async function main() {
   failed.receive({ jsonrpc: "2.0", id: "sc-ui-init", error: { code: -32602, message: "invalid params" } });
   assert.equal(failed.messages.length, 1, "initialization errors must not be acknowledged");
   failed.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
-  failed.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { snapshot: { view_id: "sc-task-view:empty", state: "unknown" }, empty_view: true } } });
+  failed.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: {} } });
   assert.equal(failed.rendered.length, 0, "tool results must stay blocked after initialization failure");
 
   const ready = runBridge(script);
@@ -82,18 +87,25 @@ async function main() {
   assert.equal(ready.rendered.length, 0, "initialization does not render task data before a snapshot arrives");
   ready.receive(initializeResult("en-GB"));
   assert.deepEqual(plain(ready.messages[1]), { jsonrpc: "2.0", method: "ui/notifications/initialized" }, "successful initialization must be acknowledged");
-  ready.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { snapshot: { view_id: "sc-task-view:empty", state: "unknown" }, empty_view: true } } });
-  assert.equal(ready.rendered.length, 0, "the server empty sentinel must not be rendered as task data");
-  assert.equal(ready.loading.hidden, false, "the loading state remains until a real snapshot arrives");
-  const firstSnapshot = { view_id: "sc-task-view:empty", state: "planned", __sc_empty_snapshot: true, empty_view: true };
+  ready.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: {} } });
+  assert.equal(ready.rendered.length, 0, "a missing snapshot must not render");
+  assert.equal(ready.loading.hidden, false, "the loading state remains after a missing snapshot");
+  const firstSnapshot = { view_id: "sc-task-view:entry", state: "planned", work_unit: testWorkUnit({ roles: [] }) };
   ready.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { snapshot: firstSnapshot } } });
   assert.deepEqual(plain(ready.rendered[0]), { snapshot: firstSnapshot, systemLocale }, "the first received snapshot renders immediately using the system locale");
   assert.equal(ready.root.hidden, false, "the task view appears after its first snapshot");
   assert.equal(ready.loading.hidden, true, "the loading state disappears after its first snapshot");
   assert.equal(ready.documentElement.lang, systemLocale.toLowerCase().startsWith("zh") ? "zh-CN" : "en", "document language must follow the local process locale");
-  const nextSnapshot = { view_id: "sc-task-view:demo", state: "dev_in_progress", __sc_empty_snapshot: true };
+  const nextSnapshot = { view_id: "sc-task-view:demo", state: "dev_in_progress", work_unit: testWorkUnit({ roles: [] }) };
   ready.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { snapshot: nextSnapshot } } });
   assert.deepEqual(plain(ready.rendered[1]), { snapshot: nextSnapshot, systemLocale }, "each later snapshot renders as soon as it arrives");
+  ready.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { result: { structuredContent: { snapshot: nextSnapshot } } } });
+  assert.equal(ready.rendered.length, 2, "a malformed later result must not render a replacement snapshot");
+  assert.equal(ready.root.hidden, true, "a malformed later result must hide stale task content");
+  assert.equal(ready.loading.hidden, false, "a malformed later result must expose the error state");
+  ready.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { isError: true, content: [{ type: "text", text: "explicit tool error" }] } });
+  assert.equal(ready.root.hidden, true, "an error result must not expose the previous task view");
+  assert.equal(ready.loading.textContent, "explicit tool error", "an error result must show the actual tool error");
   ready.receive(initializeResult("zh-CN"));
   assert.equal(ready.rendered.length, 2, "repeated initialization cannot overwrite the initialized locale or rerender task data");
   console.log("MCP App bridge contract test passed.");

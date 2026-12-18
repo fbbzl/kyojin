@@ -1,5 +1,6 @@
     "use strict";
     (() => {
+      const { filePath, resolveActivity, validateWorkUnit }=globalThis.SurveyCorpsWorkflowPolicy;
       const copyByLocale={
         "zh-CN":{
           view:"SC 任务流程",gitInfo:"Git 信息",projectMcp:"项目 MCP",playAnimation:"播放动画",
@@ -10,14 +11,12 @@
           requestAria:(state,retried,count)=>count<10?"过去 60 分钟内已观测 "+count+"/10 次完整请求，样本不足":
             "过去 60 分钟内最近 10 次已结束请求中，"+retried+" 次发生重试（"+
               (state==="green"?"低":state==="yellow"?"中":"高")+"）",
-          roleElapsed:"耗时 ",rolesEmpty:"尚未选择",unknownStatus:"未知状态",missingStatus:"状态未提供",
+          roleElapsed:"耗时 ",
           detailShortcut:"按 → 键进入右侧详情",summary:"摘要",evidence:"必要证据",risks:"风险",
           taskSummary:"任务总结",result:"结果",verified:"已验证",notes:"注意事项",
           unverifiedNote:text=>`未验证：${text}`,riskNote:text=>`风险：${text}`,
           roleSequence:labels=>labels.length?`${labels.join("、")} 顺序任务`:"角色顺序",
           handoffFiles:(from,to)=>`${from} → ${to} 交接文件`,
-          conclusion:state=>`工作流结论：${state}`,
-          incomplete:state=>`本轮执行已结束：${state}，工作流未完成`,
           timeUnits:["毫秒","秒","分","小时","天"]
         },
         en:{
@@ -29,14 +28,12 @@
           requestAria:(state,retried,count)=>count<10?"Past 60 minutes: "+count+"/10 completed request samples; insufficient data":
             "Past 60 minutes, last 10 completed requests: "+retried+"/10 retried, "+
               (state==="green"?"low":state==="yellow"?"medium":"high")+" retry rate",
-          roleElapsed:"Elapsed ",rolesEmpty:"None selected",unknownStatus:"Unknown status",missingStatus:"Status unavailable",
+          roleElapsed:"Elapsed ",
           detailShortcut:"Press the Right Arrow key to enter details",summary:"Summary",evidence:"Required evidence",risks:"Risks",
           taskSummary:"Task summary",result:"Result",verified:"Verified",notes:"Notes",
           unverifiedNote:text=>`Unverified: ${text}`,riskNote:text=>`Risk: ${text}`,
           roleSequence:labels=>labels.length?`Role order: ${labels.join(", ")}`:"Role order",
           handoffFiles:(from,to)=>`${from} → ${to} handoff files`,
-          conclusion:state=>`Workflow outcome: ${state}`,
-          incomplete:state=>`Execution ended with status “${state}”. The workflow is incomplete.`,
           timeUnits:[" ms"," s"," min"," h"," d"]
         }
       };
@@ -50,14 +47,10 @@
           if (!(error instanceof RangeError)) throw error;
         }
       }
-      function resolveLocale(systemLocale,preferences=globalThis.navigator) {
+      function resolveLocale(systemLocale) {
         const system=supportedLocale(systemLocale);
-        if (system) return system;
-        for (const locale of [...(preferences?.languages??[]),preferences?.language]) {
-          const supported=supportedLocale(locale);
-          if (supported) return supported;
-        }
-        return "en";
+        if (!system) throw new RangeError("Task view requires a supported system locale");
+        return system;
       }
       function localizeView(root,view,locale,copy) {
         root.lang=locale;
@@ -85,12 +78,26 @@
       const finishedStatuses=new Set(["completed","complete","done","success","successful","succeeded","passed","qa_passed","qa_success","workflow_ready","failed","cancelled","canceled","skipped"]);
       const stoppedStates=new Set(["needs_user_confirm","paused","waiting","blocked",...finishedStatuses]);
       const asObject=value=>value&&typeof value==="object"&&!Array.isArray(value)?value:{};
-      const missing=value=>value===undefined||value===null||value==="";
-      const asList=value=>Array.isArray(value)?value:missing(value)?[]:[value];
-      const safeText=value=>missing(value)?"":typeof value==="object"?JSON.stringify(value):String(value);
+      const asList=value=>{
+        if (value===undefined||value===null) return [];
+        if (typeof value==="string") return [value];
+        if (Array.isArray(value)) return value;
+        throw new TypeError("Task view list values must be strings or string arrays");
+      };
+      const safeText=value=>{
+        if (value===undefined) return "";
+        if (typeof value!=="string") throw new TypeError("Task view text values must be strings");
+        return value;
+      };
       const labelIndex=locale=>locale==="zh-CN"?0:1;
-      const stateText=(value,locale)=>typeof value==="string"&&Object.hasOwn(taskStates,value)?taskStates[value][labelIndex(locale)]:copyByLocale[locale].unknownStatus;
-      const stateClass=value=>`sc-task-view__state--${typeof value==="string"&&Object.hasOwn(taskStates,value)?taskStates[value][2]:"unknown"}`;
+      const stateText=(value,locale)=>{
+        if (typeof value!=="string"||!Object.hasOwn(taskStates,value)) throw new TypeError("Task view requires a supported task state");
+        return taskStates[value][labelIndex(locale)];
+      };
+      const stateClass=value=>{
+        if (typeof value!=="string"||!Object.hasOwn(taskStates,value)) throw new TypeError("Task view requires a supported task state");
+        return `sc-task-view__state--${taskStates[value][2]}`;
+      };
       const normalizedStatus=value=>safeText(value).trim().toLowerCase().replace(/[ -]+/g,"_");
       const roleStates={
         pending:["待开始","Pending","pending"],running:["进行中","In progress","active"],
@@ -98,12 +105,12 @@
         needs_user_confirm:["待用户确认","Awaiting confirmation","waiting"]
       };
       function roleStatus(value,locale) {
+        if (value===undefined) return null;
         if (typeof value==="string"&&Object.hasOwn(roleStates,value)) {
           const labels=roleStates[value];
           return {label:labels[labelIndex(locale)],tone:labels[2]};
         }
-        const copy=copyByLocale[locale];
-        return {label:missing(value)?copy.missingStatus:copy.unknownStatus,tone:"unknown"};
+        throw new TypeError("Task view requires a supported role status");
       }
       const optionalText=value=>typeof value==="string"?value.trim():"";
       const taskModes={
@@ -137,8 +144,9 @@
         if (state==="ready_for_qa") return ["测试中","Testing"];
       }
       function taskStatus(input,locale,selectedRoles,activeRole) {
-        const type=optionalText(asObject(input.work_unit).task_type);
-        const mode=Object.hasOwn(taskModes,type)?taskModes[type]:null;
+        const type=asObject(input.work_unit).task_type;
+        if (type!==undefined&&!Object.hasOwn(taskModes,type)) throw new TypeError("Task view requires a supported task_type");
+        const mode=type===undefined?null:taskModes[type];
         const stage=mode&&modeStage(input,mode,selectedRoles,activeRole);
         const phase=stage?stage[labelIndex(locale)]:stateText(input.state,locale);
         return {label:mode?`${mode.name[labelIndex(locale)]} · ${phase}`:phase,phase,mode:!!mode};
@@ -158,17 +166,18 @@
         return `${seconds}${second}`;
       }
       function setElapsed(node,value,copy) {
-        if (!node) return;
+        if (!node) return false;
         const valid=validMetric(value);
         node.textContent=valid?formatElapsed(value,copy.timeUnits):"";
-        node.classList.toggle("sc-task-view__placeholder",!valid);
+        return valid;
       }
       function renderTaskMetrics(root,work,state,copy) {
         const metrics=asObject(work.metrics);
-        setElapsed(root.querySelector('[data-sc-metric="task-elapsed"]'),metrics.elapsed_ms,copy);
-        const finished=finishedStatuses.has(normalizedStatus(state));
-        root.querySelector('[data-sc-metric="task-elapsed"]').hidden=!finished;
-        root.querySelector('[data-sc-task-elapsed-label]').hidden=!finished;
+        const metric=root.querySelector('[data-sc-metric="task-elapsed"]'),label=root.querySelector('[data-sc-task-elapsed-label]');
+        const hasElapsed=setElapsed(metric,metrics.elapsed_ms,copy);
+        const visible=finishedStatuses.has(normalizedStatus(state))&&hasElapsed;
+        metric.hidden=!visible;
+        label.hidden=!visible;
       }
       const TELEMETRY_WINDOW_MS=3600000;
       const isFreshObservation=(value,now)=>validMetric(value)&&value<=8640000000000000&&
@@ -187,6 +196,7 @@
         const {input_tokens:input,window_tokens:window,observed_at_ms:observed}=asObject(context);
         const track=node.querySelector("[data-sc-usage-track]"),fill=node.querySelector("[data-sc-usage-fill]");
         if (!isFreshObservation(observed,now)||!validMetric(input)||!validMetric(window)||!window||input>window) {
+          node.hidden=true;
           fill.style.width="0";
           track.setAttribute("aria-hidden","true");
           track.removeAttribute("role");
@@ -198,6 +208,7 @@
           node.removeAttribute("title");
           return;
         }
+        node.hidden=false;
         const ratio=input/window,number=new Intl.NumberFormat(locale);
         const detail=copy.contextRange(number.format(input),number.format(window));
         const shown=new Intl.NumberFormat(locale,{style:"percent",maximumFractionDigits:1}).format(ratio);
@@ -212,20 +223,29 @@
         node.title=`${detail} (${shown})`;
       }
       function renderRequestStatus(pack,telemetry,copy,now) {
+        const icon=pack.querySelector("[data-sc-request-icon]"),title=pack.querySelector("[data-sc-request-title]");
+        const clear=()=>{
+          pack.hidden=true;
+          pack.removeAttribute("title");
+          delete pack.dataset.state;
+          icon.removeAttribute("aria-label");
+          icon.removeAttribute("title");
+          title.textContent="";
+        };
+        if (!telemetry||typeof telemetry!=="object"||Array.isArray(telemetry)) { clear(); return; }
         const samples=Array.isArray(telemetry?.request_samples)?telemetry.request_samples.filter(sample=>
           sample&&isFreshObservation(sample.observed_at_ms,now)&&typeof sample.retried==="boolean"
         ).sort((first,second)=>first.observed_at_ms-second.observed_at_ms).slice(-10):[];
         const retried=samples.filter(sample=>sample.retried).length,count=samples.length;
-        const legacyEvents=Array.isArray(telemetry?.request_events)?telemetry.request_events:[];
         const latestSample=samples.at(-1)?.observed_at_ms??-1;
         const isNewerDisconnect=value=>isFreshObservation(value,now)&&value>latestSample;
-        const freshDisconnect=isNewerDisconnect(telemetry?.final_disconnect_at_ms)||
-          legacyEvents.some(event=>event?.kind==="final_disconnect"&&isNewerDisconnect(event.observed_at_ms));
+        const freshDisconnect=isNewerDisconnect(telemetry?.final_disconnect_at_ms);
         const offline=navigator.onLine===false?copy.deviceOffline:freshDisconnect?copy.connectionDown:"";
+        pack.hidden=!offline&&!count;
+        if (pack.hidden) { clear(); return; }
         const state=offline?"offline":count<10?"unknown":retried<=3?"green":retried<=7?"yellow":"red";
         const aria=offline||copy.requestAria(state,retried,count);
         pack.dataset.state=state;
-        const icon=pack.querySelector("[data-sc-request-icon]"),title=pack.querySelector("[data-sc-request-title]");
         icon.setAttribute("aria-label",aria);
         icon.setAttribute("title",aria);
         title.textContent=aria;
@@ -234,21 +254,29 @@
       function renderTaskTelemetry(root,work,locale,copy) {
         const telemetry=work.telemetry,visible=telemetry!==null&&typeof telemetry==="object"&&!Array.isArray(telemetry);
         const container=root.querySelector("[data-sc-telemetry]"),context=root.querySelector("[data-sc-context-usage]"),pack=root.querySelector("[data-sc-request-pack]");
-        container.hidden=!visible;
-        if (visible) {
-          const now=Date.now();
-          renderContextUsage(context,telemetry.context,locale,copy,now);
-          requestStatusByPack.set(pack,{telemetry,copy});
-          renderRequestStatus(pack,telemetry,copy,now);
-        } else {
+        if (!visible) {
+          renderContextUsage(context,null,locale,copy,Date.now());
+          renderRequestStatus(pack,null,copy,Date.now());
           requestStatusByPack.delete(pack);
+          container.hidden=true;
+          return;
         }
+        const now=Date.now();
+        renderContextUsage(context,telemetry.context,locale,copy,now);
+        requestStatusByPack.set(pack,{telemetry,copy});
+        renderRequestStatus(pack,telemetry,copy,now);
+        container.hidden=context.hidden&&pack.hidden;
       }
       function isExecutionFinished(work,state,selected,details) {
         return (finishedStatuses.has(normalizedStatus(state))||asObject(work).execution_finished===true)&&
           !selected.some(role=>asObject(details[role]).status==="running");
       }
-      const projectMcpName=value=>{ const name=optionalText(value).toLowerCase(); return /^[a-z][a-z0-9._-]{0,63}$/.test(name)?name:""; };
+      const projectMcpName=value=>{
+        if (typeof value!=="string") throw new TypeError("Task view project MCP names must be strings");
+        const name=value.trim().toLowerCase();
+        if (!/^[a-z][a-z0-9._-]{0,63}$/.test(name)) throw new TypeError("Task view project MCP name is invalid");
+        return name;
+      };
       function renderGitInfo(root,work) {
         const git=asObject(work.git),node=root.querySelector("[data-sc-git]");
         const parts=[optionalText(git.repository),optionalText(git.branch)].filter(Boolean);
@@ -262,10 +290,11 @@
       }
       const listItems=values=>values.map(text=>textElement("li",text));
       function renderProjectMcps(root,work) {
-        const mcps=[...new Set(asList(work.project_mcps).map(projectMcpName).filter(Boolean))];
+        if (work.project_mcps!==undefined&&!Array.isArray(work.project_mcps)) throw new TypeError("Task view project_mcps must be an array");
+        const mcps=[...new Set((work.project_mcps||[]).map(projectMcpName))];
         const section=root.querySelector("[data-sc-project-mcps]"),count=root.querySelector("[data-sc-project-mcp-count]"),list=root.querySelector("[data-sc-project-mcp-list]");
         section.hidden=!mcps.length;
-        if (!mcps.length) { list.replaceChildren(); return; }
+        if (!mcps.length) { count.textContent=""; list.replaceChildren(); return; }
         count.textContent=`(${mcps.length})`;
         list.replaceChildren(...listItems(mcps));
       }
@@ -279,8 +308,15 @@
           step.append(label);
           return step;
         }));
-        if (!selected.length) selectedNode.textContent=copy.rolesEmpty;
-        selectedNode.classList.toggle("sc-task-view__placeholder",!selected.length);
+        selectedNode.hidden=!selected.length;
+        if (selectedNode.previousElementSibling) selectedNode.previousElementSibling.hidden=!selected.length;
+        for (const [name,value] of Object.entries({target:work.target,task_type:work.task_type,role_selection_reason:work.role_selection_reason})) {
+          const node=root.querySelector(`[data-sc-field="${name}"]`),label=node?.previousElementSibling;
+          const text=optionalText(value),hidden=!text;
+          node.hidden=hidden;
+          if (label?.tagName==="DT") label.hidden=hidden;
+          node.textContent=text;
+        }
         root.__scTaskSummary={
           result:optionalText(work.summary),verified:stringList(work.verified_scope),
           notes:[...stringList(work.unverified_scope).map(copy.unverifiedNote),...stringList(work.risks).map(copy.riskNote)]
@@ -289,8 +325,7 @@
       function taskSummaryNode(root,copy) {
         const summary=document.createElement("div"),data=root.__scTaskSummary;
         summary.className="sc-task-view__summary-content";
-        const result=data.result||root.__scConclusionFallback||"";
-        [[copy.result,result],[copy.verified,data.verified||[]],[copy.notes,data.notes||[]]].forEach(([label,value])=>{
+        [[copy.result,data.result],[copy.verified,data.verified],[copy.notes,data.notes]].forEach(([label,value])=>{
           if (!value.length) return;
           const section=document.createElement("section"),content=document.createElement(Array.isArray(value)?"ul":"p");
           if (Array.isArray(value)) content.append(...listItems(value));
@@ -298,39 +333,16 @@
           section.append(textElement("h4",label),content);
           summary.append(section);
         });
+        if (!summary.children.length) return null;
         const title=textElement("h3",copy.taskSummary);
         title.className="sc-task-view__summary-title";
         summary.prepend(title);
         return summary;
       }
-      function acceptedRepair(snapshot, from, to) {
-        const work = asObject(snapshot.work_unit), handoff = Array.isArray(snapshot.handoffs) ? asObject(snapshot.handoffs.at(-1)) : {};
-        const state = normalizedStatus(snapshot.state), repairState = from === "qa" ? ["qa_failed", "qa_conditional"].includes(handoff.state) && (state === handoff.state || (state === "needs_revalidation" && snapshot.resume_state === "dev_in_progress")) : state === "cr_blocked" && handoff.state === "cr_blocked";
-        return repairState &&
-          typeof work.work_unit_id === "string" && work.work_unit_id.trim() !== "" && handoff.work_unit_id === work.work_unit_id &&
-          typeof work.reference_version === "string" && work.reference_version.trim() !== "" && handoff.reference_version === work.reference_version &&
-          handoff.from === from && handoff.to === to && handoff.handoff_result === "accepted" &&
-          Array.isArray(handoff.files) && handoff.files.length > 0 && handoff.files.every(file => filePath(file)) &&
-          typeof handoff.decision === "string" && handoff.decision.trim() !== "" && typeof handoff.next_action === "string" && handoff.next_action.trim() !== "";
-      }
-      function resolveActiveRole(details,state,selectedRoles,input={}) {
-        if (stoppedStates.has(normalizedStatus(state))) return null;
-        const active=selectedRoles.filter(role=>asObject(details[role]).status==="running");
-        if (active.length!==1) return null;
-        const repair=active[0]==="qa"&&asObject(details.cr).status==="blocked"&&asObject(details.cr).blocker_type==="test_assets"&&acceptedRepair(input,"cr","qa");
-        if (active[0]==="qa"&&(!selectedRoles.includes("cr")||(asObject(details.cr).status!=="passed"&&!repair))) return null;
-        const qaRepair=active[0]==="dev"&&selectedRoles.includes("qa")&&asObject(details.qa).status==="blocked"&&acceptedRepair(input,"qa","dev");
-        const handoff=Array.isArray(input.handoffs)?asObject(input.handoffs.at(-1)):{},work=asObject(input.work_unit);
-        const qaReturn=handoff.from==="qa"&&handoff.to==="dev"&&["qa_failed","qa_conditional"].includes(handoff.state)&&handoff.work_unit_id===work.work_unit_id&&handoff.reference_version===work.reference_version;
-        const qaRework=active[0]==="dev"&&(["qa_failed","qa_conditional"].includes(normalizedStatus(state))||(normalizedStatus(state)==="needs_revalidation"&&(asObject(details.qa).status==="blocked"||qaReturn)));
-        if (qaRework&&(!qaRepair||!selectedRoles.includes("cr")||!["pending","blocked"].includes(asObject(details.cr).status))) return null;
-        for (const role of selectedRoles.slice(0,selectedRoles.indexOf(active[0]))) {
-          const prior=asObject(details[role]).status;
-          if (prior===undefined||prior===null||prior==="") return null;
-          const retry=role==="cr"&&((qaRepair&&["pending","blocked"].includes(prior))||(prior==="blocked"&&(repair||(active[0]==="dev"&&acceptedRepair(input,role,active[0])))));
-          if (prior!=="passed"&&!retry) return null;
-        }
-        return active[0];
+      function resolveActiveRole(snapshot,selectedRoles) {
+        const {active,error}=resolveActivity(snapshot,selectedRoles,true);
+        if (error) throw new TypeError(error);
+        return active;
       }
       function renderWorkflowMotion(root,selectedRoles,activeRole,state) {
         const frame=root.querySelector("[data-sc-lane-frame]");
@@ -372,8 +384,8 @@
         if (root.__scSummaryInPreview) return canPreview(root.__scClickedRole)?root.__scClickedRole:null;
         const panel=root.querySelector("[data-sc-role-preview]");
         if (panel.contains(document.activeElement)&&canPreview(root.__scFocusedRole)) return root.__scFocusedRole;
-        if (root.__scRoleDetails?.[root.__scHoveredRole]?.status==="pending") return root.__scPreviewRole;
-        return [root.__scHoveredRole,root.__scFocusedRole,root.__scResolvedActiveRole,root.__scPreviewRole].find(canPreview)||null;
+        if (root.__scRoleDetails?.[root.__scHoveredRole]?.status==="pending") return null;
+        return [root.__scHoveredRole,root.__scFocusedRole,root.__scResolvedActiveRole].find(canPreview)||null;
       }
       function cloneRoleDetail(source) {
         const copy=source.cloneNode(true);
@@ -381,12 +393,6 @@
         copy.removeAttribute("data-sc-detail-body");
         copy.classList.remove("is-detail-revealing");
         return copy;
-      }
-      function filePath(value) {
-        const path=optionalText(value),local=path.replaceAll(String.fromCharCode(92),"/");
-        const relative=/^[a-z]:[/]$/i.test(local.slice(0,3))?local.slice(3):local;
-        const invalid=relative.includes(":")||typeof value==="string"&&/\p{Cc}/u.test(value);
-        return path&&!path.startsWith(String.fromCharCode(92))&&!local.startsWith("//")&&!local.endsWith("/")&&!invalid&&!relative.split("/").includes("..")?path:"";
       }
       function displayFilePath(value,projectRoot) {
         const path=filePath(value),local=path.replaceAll(String.fromCharCode(92),"/");
@@ -405,7 +411,7 @@
         const raw=asObject(asObject(asObject(input.role_details)[activeRole]).file_activity),current=filePath(raw.current);
         if (!activeRole||stoppedStates.has(normalizedStatus(input.state))||!current) return null;
         const changed=previous?.viewId===input.view_id&&previous.role===activeRole&&previous.current!==current;
-        return {viewId:input.view_id,role:activeRole,current,previous:filePath(raw.previous),next:filePath(raw.next),projectRoot:asObject(input.work_unit).project_root,changed,fromCurrent:changed?previous.current:""};
+        return {viewId:input.view_id,role:activeRole,current,previous:filePath(raw.previous),next:filePath(raw.next),projectRoot:asObject(input.work_unit).project_root,changed};
       }
       function renderFileActivity(root,role,changed=false) {
         root.__scFileMotionCleanup?.();
@@ -424,9 +430,7 @@
             const oldTrack=strip.querySelector("[data-sc-file-track]"),track=oldTrack.cloneNode(true);
             track.classList.remove("is-file-switching");
             oldTrack.replaceWith(track);
-            const previous=track.querySelector("[data-sc-file-previous]");
-            setFileSlot(previous,activity.fromCurrent,activity.projectRoot);
-            animateOnce(track,"is-file-switching",cleanups,()=>setFileSlot(previous,activity.previous,activity.projectRoot));
+            animateOnce(track,"is-file-switching",cleanups);
           }
         }
         root.__scFileMotionCleanup=()=>cleanups.forEach(cleanup=>cleanup());
@@ -453,7 +457,8 @@
         const finished=root.__scSummaryInPreview,role=previewRoleFor(root);
         const roles=finished?(root.__scSelectedRoles||[]).filter(selected=>root.__scRoleDetails?.[selected]?.status!=="pending"):[role].filter(Boolean);
         const copies=roles.map(selected=>root.querySelector(`[data-sc-role="${selected}"] > [data-sc-detail-body]`)).filter(Boolean).map(cloneRoleDetail);
-        if (finished) copies.push(taskSummaryNode(root,copy));
+        const summary=finished?taskSummaryNode(root,copy):null;
+        if (summary) copies.push(summary);
         root.querySelector("[data-sc-preview-size]").replaceChildren(...copies);
       }
       function renderRolePreview(root,force=false,preserveFocus=true) {
@@ -472,14 +477,7 @@
         root.__scRolePreviewMotionCleanup?.();
         root.__scRolePreviewMotionCleanup=undefined;
         if (!role) {
-          if (root.__scSummaryInPreview) {
-            body.replaceChildren();
-            return;
-          }
-          const empty=document.createElement("p");
-          empty.className="sc-task-view__preview-empty";
-          empty.append(document.createElement("br"));
-          body.replaceChildren(empty);
+          body.replaceChildren();
           return;
         }
         const source=root.querySelector(`[data-sc-role="${role}"] > [data-sc-detail-body]`),preview=cloneRoleDetail(source);
@@ -588,7 +586,8 @@
           case "pending":
           case "needs_user_confirm": return {symbol:"⌛",motion:"is-awaiting-user"};
           case "blocked": return ["cr","qa"].includes(role)&&detail.blocker_type==="bug"?{symbol:"🐞",motion:"is-blocked-bug"}:{symbol:"👻",motion:"is-blocked-ghost"};
-          default: return {symbol:"🛠️",motion:""};
+          case undefined: return null;
+          default: throw new TypeError("Task view requires a supported role status");
         }
       }
       function roleNode(role,detail,activeRole,openRole,locale,copy) {
@@ -602,22 +601,26 @@
         name.className="sc-task-view__role-name";
         name.append(textElement("span",roleLabels[role]));
         const decoration=roleEmoji(role,detail);
-        const emoji=textElement("span",decoration.symbol);
-        emoji.className="sc-task-view__role-emoji"+(decoration.motion?" "+decoration.motion:"");
-        emoji.setAttribute("aria-hidden","true");
-        const emojiBadge=document.createElement("span");
-        emojiBadge.className="sc-task-view__role-emoji-badge";
-        emojiBadge.append(emoji);
-        name.append(emojiBadge);
+        if (decoration) {
+          const emoji=textElement("span",decoration.symbol);
+          emoji.className="sc-task-view__role-emoji"+(decoration.motion?" "+decoration.motion:"");
+          emoji.setAttribute("aria-hidden","true");
+          const emojiBadge=document.createElement("span");
+          emojiBadge.className="sc-task-view__role-emoji-badge";
+          emojiBadge.append(emoji);
+          name.append(emojiBadge);
+        }
         summary.setAttribute("aria-keyshortcuts","ArrowRight");
         summary.title=copy.detailShortcut;
         if (detail.status==="pending") {
           summary.setAttribute("aria-disabled","true");
           summary.tabIndex=-1;
         }
-        status.className=`sc-task-view__role-state sc-task-view__state--${state.tone}`;
-        status.textContent=state.label;
-        status.classList.toggle("is-status-running",active);
+        if (state) {
+          status.className=`sc-task-view__role-state sc-task-view__state--${state.tone}`;
+          status.textContent=state.label;
+          status.classList.toggle("is-status-running",active);
+        }
         const link=document.createElement("span");
         link.className="sc-task-view__preview-link";
         link.dataset.scPreviewLink="";
@@ -625,20 +628,19 @@
         link.hidden=true;
         const progress=document.createElement("span");
         progress.className="sc-task-view__role-progress";
-        progress.append(status);
+        if (state) progress.append(status);
         if (detail.status==="passed") {
           const elapsed=textElement("span",copy.roleElapsed),value=document.createElement("span");
           elapsed.className="sc-task-view__role-elapsed";
-          setElapsed(value,asObject(detail.metrics).elapsed_ms,copy);
-          elapsed.append(value);
-          progress.append(elapsed);
+          const hasElapsed=setElapsed(value,asObject(detail.metrics).elapsed_ms,copy);
+          if (hasElapsed) { elapsed.append(value); progress.append(elapsed); }
         }
         const skills=detail.status==="pending"?[]:selectRoleSubskills(role,detail.subskills,active);
-        for (const selectedSkill of skills.length?skills:[null]) {
+        for (const selectedSkill of skills) {
           const skill=document.createElement("span");
           skill.className="sc-task-view__role-subskill";
-          skill.title=skill.textContent=selectedSkill?.name||"";
-          skill.classList.toggle("is-status-running",selectedSkill?.running===true);
+          skill.title=skill.textContent=selectedSkill.name;
+          skill.classList.toggle("is-status-running",selectedSkill.running);
           progress.append(skill);
         }
         summary.append(name,progress,link);
@@ -660,7 +662,7 @@
           return item.work_unit_id===unit&&(item.from===from&&item.to===to||item.from===to&&item.to===from);
         });
         if (latest?.from!==from||latest.to!==to||latest.handoff_result!=="accepted"||!Array.isArray(latest.files)) return [];
-        if (version&&optionalText(latest.reference_version)&&latest.reference_version!==work.reference_version) return [];
+        if (!version||optionalText(latest.reference_version)!==version) return [];
         return [...new Set(latest.files.map(filePath).filter(Boolean))];
       }
       function renderHandoffFiles(connector,files,copy) {
@@ -766,23 +768,24 @@
         root.__scDetailRevealCleanup=()=>{ root.removeEventListener("toggle",onToggle,true); [...pending.values()].forEach(cleanups=>cleanups.forEach(cleanup=>cleanup())); };
       }
       function animateOnce(node,className,cleanups,onFinish) { if (!node) return; node.classList.remove(className); void node.offsetWidth; node.classList.add(className); const finish=event=>{ if (event&&event.target!==node) return; node.classList.remove(className); node.removeEventListener("animationend",finish); node.removeEventListener("animationcancel",finish); onFinish?.(); }; node.addEventListener("animationend",finish); node.addEventListener("animationcancel",finish); cleanups.push(finish); }
-      function observeHandoff(previous,input,selectedRoles,activeRole=resolveActiveRole(asObject(input.role_details),input.state,selectedRoles,input)) {
+      function observeHandoff(previous,input,selectedRoles,activeRole) {
         const viewId=optionalText(input.view_id),sameView=!!viewId&&previous?.viewId===viewId;
         const seen=new Set(sameView?previous.seen:[]),records=Array.isArray(input.handoffs)?input.handoffs.map(value=>{
           const item=asObject(value);
-          return {id:optionalText(item.handoff_id),from:optionalText(item.from),to:optionalText(item.to),hasUnit:Object.hasOwn(item,"work_unit_id"),unit:optionalText(item.work_unit_id),result:optionalText(item.handoff_result)};
+          return {id:optionalText(item.handoff_id),from:optionalText(item.from),to:optionalText(item.to),hasUnit:Object.hasOwn(item,"work_unit_id"),unit:optionalText(item.work_unit_id),hasVersion:Object.hasOwn(item,"reference_version"),version:optionalText(item.reference_version),result:optionalText(item.handoff_result)};
         }):null;
         const before=sameView?previous.records:null,candidate=records?.at(-1);
-        const unchanged=(first,second)=>first.id===second.id&&first.from===second.from&&first.to===second.to&&first.hasUnit===second.hasUnit&&first.unit===second.unit&&first.result===second.result;
+        const unchanged=(first,second)=>first.id===second.id&&first.from===second.from&&first.to===second.to&&first.hasUnit===second.hasUnit&&first.unit===second.unit&&first.hasVersion===second.hasVersion&&first.version===second.version&&first.result===second.result;
         const appended=before&&records&&records.length===before.length+1&&before.every((item,index)=>unchanged(item,records[index]));
         const accepted=before&&records&&records.length===before.length&&candidate?.result==="accepted"&&before.at(-1)?.result==="pending"&&before.every((item,index)=>unchanged(index===records.length-1?{...item,result:"accepted"}:item,records[index]));
         const ids=records?.map(item=>item.id).filter(Boolean)||[],unique=new Set(ids).size===ids.length;
         const fromIndex=selectedRoles.indexOf(candidate?.from),toIndex=selectedRoles.indexOf(candidate?.to);
-        const valid=unique&&candidate?.id&&!seen.has(candidate.id)&&candidate.result==="accepted"&&fromIndex>=0&&toIndex>=0&&Math.abs(fromIndex-toIndex)===1&&(!candidate.hasUnit||(candidate.unit&&candidate.unit===optionalText(asObject(input.work_unit).work_unit_id)));
-        const event=(appended||accepted)&&valid&&activeRole===candidate.to?candidate:null;
+        const work=input.work_unit,valid=unique&&candidate?.id&&!seen.has(candidate.id)&&candidate.result==="accepted"&&fromIndex>=0&&toIndex>=0&&Math.abs(fromIndex-toIndex)===1&&candidate.unit===work.work_unit_id&&candidate.version===work.reference_version;
+        const stopped=stoppedStates.has(normalizedStatus(input.state));
+        const event=!stopped&&(appended||accepted)&&valid&&activeRole===candidate.to?candidate:null;
         records?.forEach(item=>{ if (item.id&&item.result==="accepted") seen.add(item.id); });
         // A restored or rewritten history becomes a baseline, never a replay queue.
-        return {viewId,records,seen,event};
+        return {viewId,state:input.state,records,seen,event};
       }
       function animateHandoff(root,event) {
         root.__scHandoffMotionCleanup?.();
@@ -799,18 +802,28 @@
       function bindAnimationControls(root) { if (root.__scAnimationButtonBound) return; const button=root.querySelector("[data-sc-play-animation]"); if (!button) return; const onClick=()=>{ if (!root.__scDebugMode) return; root.__scManualMotionCleanup?.(); root.__scManualMotionCleanup=undefined; if (prefersReducedMotion()) return; const cleanups=[]; animateOnce(root.querySelector("details.is-active"),"is-manual-replay",cleanups); root.__scManualMotionCleanup=()=>cleanups.forEach(cleanup=>cleanup()); }; button.addEventListener("click",onClick); root.__scAnimationButtonBound=true; root.__scAnimationButtonCleanup=()=>button.removeEventListener("click",onClick); }
       window.renderSurveyCorpsTaskView=(root,snapshot,options)=>{
         if (!(root instanceof Element)) throw new TypeError("root must be a DOM element");
-        const locale=resolveLocale(asObject(options).systemLocale),copy=copyByLocale[locale];
         const view=root.matches(".sc-task-view")?root:root.querySelector(".sc-task-view");
+        if (!view) throw new TypeError("Task view root is missing its view element");
+        const locale=resolveLocale(options?.systemLocale),copy=copyByLocale[locale];
+        if (!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot)) throw new TypeError("Task view requires a snapshot object");
+        if (typeof snapshot.view_id!=="string"||!snapshot.view_id.trim()) throw new TypeError("Task view requires a non-empty view_id");
+        if (typeof snapshot.state!=="string"||!Object.hasOwn(taskStates,snapshot.state)) throw new TypeError("Task view requires a supported task state");
+        const selectedRoles=validateWorkUnit(snapshot.work_unit);
+        if (snapshot.role_details!==undefined&&(!snapshot.role_details||typeof snapshot.role_details!=="object"||Array.isArray(snapshot.role_details))) throw new TypeError("Task view role_details must be an object");
+        for (const name of ["target","task_type","role_selection_reason","summary"]) if (snapshot.work_unit[name]!==undefined&&typeof snapshot.work_unit[name]!=="string") throw new TypeError(`Task view work_unit.${name} must be a string`);
+        const input=snapshot,work=input.work_unit,details=input.role_details||{},state=input.state;
+        for (const role of selectedRoles) {
+          const detail=details[role];
+          if (detail===undefined) continue;
+          if (!detail||typeof detail!=="object"||Array.isArray(detail)) throw new TypeError(`Task view role_details.${role} must be an object`);
+          if (Object.hasOwn(detail,"status")&&!Object.hasOwn(roleStates,detail.status)) throw new TypeError("Task view requires a supported role status");
+        }
         localizeView(root,view,locale,copy);
-        const input=asObject(snapshot),work=asObject(input.work_unit),details=asObject(input.role_details),state=input.state;
         const fileReading=captureFileReading(root);
-        const selectedRoles=[...new Set(asList(work.roles).filter(value=>typeof value==="string").map(value=>value.trim().toLowerCase()).filter(value=>roles.includes(value)))];
-        const activeRole=resolveActiveRole(details,state,selectedRoles,input),userOpenRole=root.querySelector("details[data-sc-role][open]")?.dataset.scRole;
+        const activeRole=resolveActiveRole(input,selectedRoles),userOpenRole=root.querySelector("details[data-sc-role][open]")?.dataset.scRole;
         const sameView=root.__scViewId===input.view_id,openRole=sameView&&root.__scResolvedActiveRole===activeRole&&(userOpenRole===undefined||selectedRoles.includes(userOpenRole))?userOpenRole:activeRole;
-        const values={target:work.target,task_type:work.task_type,role_selection_reason:work.role_selection_reason};
-        Object.entries(values).forEach(([name,value])=>root.querySelectorAll(`[data-sc-field="${name}"]`).forEach(node=>{ node.textContent=safeText(value); node.classList.toggle("sc-task-view__placeholder",missing(value)); }));
         const status=root.querySelector('[data-sc-field="state"]');
-        const taskState=taskStatus(input,locale,selectedRoles,activeRole),stateLabel=taskState.phase;
+        const taskState=taskStatus(input,locale,selectedRoles,activeRole);
         if (status) {
           status.textContent=taskState.label;
           status.className=`sc-task-view__status ${stateClass(state)}`;
@@ -833,10 +846,9 @@
         root.__scFileActivity=observeFileActivity(root.__scFileActivity,input,activeRole);
         root.__scResolvedActiveRole=activeRole;
         renderWorkflowMotion(root,selectedRoles,activeRole,state);
-        const executionFinished=work.execution_finished===true;
-        root.__scConclusionFallback=executionFinished&&!finishedStatuses.has(normalizedStatus(state))?copy.incomplete(stateLabel):copy.conclusion(stateLabel);
         view.classList.toggle("is-finished",root.__scSummaryInPreview);
-        root.querySelector("[data-sc-preview-summary]").replaceChildren(...(root.__scSummaryInPreview?[taskSummaryNode(root,copy)]:[]));
+        const summary=root.__scSummaryInPreview?taskSummaryNode(root,copy):null;
+        root.querySelector("[data-sc-preview-summary]").replaceChildren(...(summary?[summary]:[]));
         bindRolePreview(root);
         bindRoleRipple(root);
         renderRoles(root,details,activeRole,openRole,selectedRoles,sameView,input);
@@ -856,4 +868,5 @@
         bindDetailReveal(root);
         bindAnimationControls(root);
       };
+      window.renderSurveyCorpsTaskView.resolveLocale=resolveLocale;
     })();

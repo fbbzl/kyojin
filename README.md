@@ -103,9 +103,9 @@ REQ、DEV、CR、QA 分别负责需求、实现、静态审查和独立测试。
 
 ### 任务视图插件的运行边界
 
-- 状态更新时调用 `show_sc_task_view`，参数为 `{ "snapshot": <当前 SC 快照> }`。入口空参调用 `{}` 会恢复当前 server 会话最近一次收到的快照；首次收到快照前返回 `{ snapshot: { view_id: "sc-task-view:empty", state: "unknown" }, empty_view: true }`。`empty_view` 属于响应信封，不属于 snapshot；后续恢复或业务快照省略此字段。MCP App 资源 URI 为 `ui://survey-corps/task-view`；Codex 专用的 `openai/ui.thread` entrypoint 负责让宿主把该 App 暴露为当前任务的侧栏入口。该入口仅声明可供用户在任务内容 tab 手动打开，不保证更新工具调用后自动展开右侧面板。
-- 请求帧上限为 256 KiB，输入及加入耗时后的快照上限为 200 KiB（均按 UTF-8 字节计算，快照预算为响应封装预留空间）。超限会拒绝且不改变缓存和计时记录。快照仅接受 JSON object，`view_id` 必须是非空字符串，其余必填字段见 [snapshot.schema.json](skills/survey-corps/mcp-app/snapshot.schema.json)。
-- server 本身不联网、不写入磁盘，快照和计时记录仅在当前 server 进程内缓存，不启动后台服务。
+- 每次调用 `show_sc_task_view` 都必须提交完整当前快照 `{ "snapshot": <当前 SC 快照> }`；空参、缺少工作单元或纯视图调用返回参数错误，不恢复 server 缓存。MCP App 资源 URI 为 `ui://survey-corps/task-view`；Codex 专用的 `openai/ui.thread` entrypoint 负责让宿主把该 App 暴露为当前任务的侧栏入口。该入口仅声明可供用户在任务内容 tab 手动打开，不保证更新工具调用后自动展开右侧面板。
+- 请求帧上限为 256 KiB，输入及加入耗时后的快照上限为 200 KiB（均按 UTF-8 字节计算，快照预算为响应封装预留空间）。超限会拒绝且不会改变流程状态与计时记录。快照仅接受 JSON object，`view_id` 必须是非空字符串，其余必填字段见 [snapshot.schema.json](skills/survey-corps/mcp-app/snapshot.schema.json)。
+- server 本身不联网、不写入磁盘；仅在当前 server 进程内保存流程状态与计时记录，不缓存快照用于缺参恢复，也不启动后台服务。
 
 ## 工程规范
 

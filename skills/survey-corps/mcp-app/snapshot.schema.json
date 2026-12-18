@@ -4,7 +4,7 @@
   "title": "Survey Corps task view snapshot",
   "description": "MCP tool input contract for the read-only Survey Corps task view. Unknown fields remain compatible extensions.",
   "type": "object",
-  "required": ["view_id"],
+  "required": ["view_id", "state", "work_unit"],
   "properties": {
     "view_id": {
       "type": "string",
@@ -22,27 +22,26 @@
     },
     "work_unit": {
       "type": "object",
-      "required": ["roles"],
+      "required": ["work_unit_id", "target", "roles", "reference_version"],
       "properties": {
-        "work_unit_id": { "type": "string" },
+        "work_unit_id": { "type": "string", "minLength": 1, "pattern": "[\\s\\S]*\\S[\\s\\S]*" },
         "project_name": { "type": "string" },
         "project_root": { "type": "string" },
-        "project_mcps": { "type": "array", "items": { "type": "string" } },
+        "project_mcps": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}$" } },
         "git": { "$ref": "#/definitions/git" },
-        "target": { "type": "string" },
-        "task_type": { "type": "string" },
+        "target": { "type": "string", "minLength": 1, "pattern": "[\\s\\S]*\\S[\\s\\S]*" },
+        "task_type": { "type": "string", "enum": ["需求澄清", "功能开发", "受控重构", "异常排查", "缺陷修复", "优化"] },
         "roles": {
-          "description": "Selected roles in execution order. A scalar role remains supported for legacy snapshots.",
-          "anyOf": [
-            { "type": "string" },
-            { "type": "array", "items": { "type": "string" } }
-          ]
+          "description": "Selected roles in execution order.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["req", "dev", "cr", "qa"] }
         },
         "role_selection_reason": { "type": "string" },
         "scope": { "$ref": "#/definitions/stringOrStringList" },
         "summary": { "type": "string" },
         "execution_finished": { "type": "boolean", "description": "Whether this execution round has ended. Does not change workflow outcome or elapsed-time accounting; clear it before resuming." },
-        "reference_version": { "type": "string" },
+        "reference_version": { "type": "string", "minLength": 1, "pattern": "[\\s\\S]*\\S[\\s\\S]*" },
         "environment": { "$ref": "#/definitions/stringOrStringList" },
         "verified_scope": { "$ref": "#/definitions/stringList" },
         "unverified_scope": { "$ref": "#/definitions/stringList" },
@@ -70,12 +69,6 @@
       "items": { "$ref": "#/definitions/handoff" }
     }
   },
-  "allOf": [
-    {
-      "if": { "required": ["work_unit"] },
-      "then": { "required": ["state"] }
-    }
-  ],
   "additionalProperties": true,
   "definitions": {
     "roleStatus": { "type": "string", "enum": ["pending", "running", "passed", "blocked", "needs_user_confirm"] },

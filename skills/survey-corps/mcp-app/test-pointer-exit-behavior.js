@@ -25,7 +25,7 @@ const finished = {
   "work_unit": {
     "work_unit_id": "sc-summary-top-gap-20261026",
     "target": "总结收起文件栏，进行中显示完整路径并压缩文件栏加框",
-    "task_type": "总结布局修复",
+    "task_type": "缺陷修复",
     "roles": [
       "dev",
       "cr",
@@ -90,7 +90,7 @@ const finished = {
   }
 };
 // SC-HANDOFF-FILES: retained delivery history must not show labels or disrupt finished iframe exit.
-finished.handoffs = [{ work_unit_id: finished.work_unit.work_unit_id, handoff_id: "pointer:files", from: "dev", to: "cr", handoff_result: "accepted", files: ["D:/workspace/kyojin/skills/survey-corps/mcp-app/assets/sc-task-view.html", "D:/workspace/kyojin/skills/survey-corps/mcp-app/test-ui-behavior.js"] }];
+finished.handoffs = [{ work_unit_id: finished.work_unit.work_unit_id, reference_version: finished.work_unit.reference_version, handoff_id: "pointer:files", from: "dev", to: "cr", handoff_result: "accepted", files: ["D:/workspace/kyojin/skills/survey-corps/mcp-app/assets/sc-task-view.html", "D:/workspace/kyojin/skills/survey-corps/mcp-app/test-ui-behavior.js"] }];
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "sc-pointer-exit-qa-"));
 const report = { baseline: process.env.SC_POINTER_BASELINE || "working-tree", errors: [], console: [], cases: [], naturalHeights: [] };
 
@@ -103,7 +103,7 @@ async function fixture(browser, zoom, width = 680, reduced = false, payload = fi
   const frame = await page.locator("iframe").contentFrame();
   await frame.locator("body").evaluate((_, value) => {
     document.documentElement.style.zoom = value.zoom;
-    renderSurveyCorpsTaskView(document.getElementById("root"), value.payload);
+    renderSurveyCorpsTaskView(document.getElementById("root"), value.payload, { systemLocale: "zh-CN" });
     window.measure = () => {
       const view = document.querySelector(".sc-task-view").getBoundingClientRect();
       const panel = document.querySelector("[data-sc-role-preview]").getBoundingClientRect(), doc = document.documentElement;
@@ -272,12 +272,12 @@ async function pointerExit(browser, zoom, width = 680, reduced = false) {
 const running = {
   view_id: "sc-task-view:height-pointer",
   state: "ready_for_qa",
-  work_unit: { work_unit_id: "height-pointer", target: "角色间距与当前详情自然高度", roles: ["cr", "qa"] },
+  work_unit: { work_unit_id: "height-pointer", target: "角色间距与当前详情自然高度", reference_version: "test:v1", roles: ["cr", "qa"] },
   role_details: {
     cr: { status: "passed", summary: "长审查记录 ".repeat(260), evidence: ["已审查 ".repeat(50)], risks: ["边界检查"] },
     qa: { status: "running", summary: "执行测试", evidence: ["本轮检查"] },
   },
-  handoffs: [{ work_unit_id: "height-pointer", handoff_id: "height:files", from: "cr", to: "qa", handoff_result: "accepted", files: ["XmlSchemaParser.java", "BasicSchemaType.java", "SchemaContext.java", "SchemaSerializer.java", "SchemaView.java", "SchemaSerializerConfiguration.java"] }],
+  handoffs: [{ work_unit_id: "height-pointer", reference_version: "test:v1", handoff_id: "height:files", from: "cr", to: "qa", handoff_result: "accepted", files: ["XmlSchemaParser.java", "BasicSchemaType.java", "SchemaContext.java", "SchemaSerializer.java", "SchemaView.java", "SchemaSerializerConfiguration.java"] }],
 };
 
 async function heightSample(frame) {
@@ -359,12 +359,12 @@ async function resizeAndLifecycle(page, frame, width, zoom) {
   await page.waitForTimeout(80);
   const resized = await heightSample(frame); assertNatural(resized, zoom);
   await frame.locator("body").evaluate((_, payload) => {
-    renderSurveyCorpsTaskView(document.getElementById("root"), payload);
-    renderSurveyCorpsTaskView(document.getElementById("root"), payload);
+    renderSurveyCorpsTaskView(document.getElementById("root"), payload, { systemLocale: "zh-CN" });
+    renderSurveyCorpsTaskView(document.getElementById("root"), payload, { systemLocale: "zh-CN" });
   }, running);
   assertNatural(await heightSample(frame), zoom);
   await frame.locator("body").evaluate(() => { window.detachedRoot = document.getElementById("root"); detachedRoot.remove(); });
-  await frame.locator("body").evaluate((_, payload) => { document.body.append(detachedRoot); renderSurveyCorpsTaskView(detachedRoot, payload); }, running);
+  await frame.locator("body").evaluate((_, payload) => { document.body.append(detachedRoot); renderSurveyCorpsTaskView(detachedRoot, payload, { systemLocale: "zh-CN" }); }, running);
   assertNatural(await heightSample(frame), zoom);
   return resized;
 }
@@ -387,7 +387,10 @@ async function narrowHeight(browser, zoom) {
 async function constrainedHoverAndPending(browser) {
   const pendingPayload = structuredClone(running);
   pendingPayload.view_id = "sc-task-view:hover-pending";
+  pendingPayload.state = "ready_for_cr";
+  pendingPayload.role_details.cr.status = "running";
   pendingPayload.role_details.qa.status = "pending";
+  pendingPayload.handoffs = [];
   const { page, frame } = await fixture(browser, 1, 680, true, pendingPayload);
   await page.locator("iframe").evaluate(node => {
     node.style.height = "260px";
@@ -400,6 +403,7 @@ async function constrainedHoverAndPending(browser) {
     const panel = document.querySelector("[data-sc-role-preview]");
     return {
       owner: root.__scPreviewRole,
+      previewText: root.querySelector("[data-sc-preview-body]").textContent,
       clicked: root.__scClickedRole || null,
       open: [...root.querySelectorAll("details[data-sc-role][open]")].map(node => node.dataset.scRole),
       view: [view.getBoundingClientRect().width, view.getBoundingClientRect().height],
@@ -429,10 +433,11 @@ async function constrainedHoverAndPending(browser) {
   await frame.locator("[data-sc-role=qa] > summary").hover();
   await page.waitForTimeout(40);
   const pendingHover = await sample();
-  assert.equal(pendingHover.owner, selected.owner, "pending role does not replace the current detail preview");
+  assert.equal(pendingHover.owner, null, "pending role clears the prior detail preview");
+  assert.equal(pendingHover.previewText, "", "pending role hover does not leave stale detail content in the preview");
   assert.notEqual(pendingHover.owner, "qa", "pending role does not become a detail preview target");
   assert.equal(pendingHover.panelVisibility, "hidden", "pending role hover hides the empty task information frame");
-  assert.deepEqual(pendingHover.panel, selected.panel, "hiding pending preview preserves the panel's reserved layout space");
+  assert.ok(pendingHover.panel[1] < selected.panel[1], "clearing the stale preview returns the hidden panel to its content-free height");
   assert.equal(pendingHover.clicked, "cr", "pending hover preserves the started-role selection");
   assert.deepEqual(pendingHover.pendingSummary, { ariaDisabled: "true", tabIndex: -1 }, "pending summary is disabled and excluded from sequential tab order");
   await frame.locator("[data-sc-role=cr] > summary").focus();
@@ -554,13 +559,13 @@ async function readingAndScroll(browser) {
   payload.view_id = "pointer-exit:running"; payload.state = "dev_in_progress";
   payload.role_details.dev = { status: "running", summary: "真实长内容 ".repeat(1200), evidence: ["evidence"], file_activity: { previous: "D:/workspace/kyojin/src/A.js", current: file, next: "D:/workspace/kyojin/test/C.js" } };
   payload.role_details.cr.status = "pending"; payload.role_details.qa.status = "pending";
-  await frame.locator("body").evaluate((_, payload) => renderSurveyCorpsTaskView(document.getElementById("root"), payload), payload);
+  await frame.locator("body").evaluate((_, payload) => renderSurveyCorpsTaskView(document.getElementById("root"), payload, { systemLocale: "zh-CN" }), payload);
   await page.locator("iframe").evaluate(node => node.style.height = "480px");
   const line = frame.locator("[data-sc-role-preview] > [data-sc-file-activity] [data-sc-file-current]");
   assert.equal(await line.textContent(), file, "running paths remain complete");
   await line.focus(); await line.evaluate(node => { node.scrollLeft = node.scrollWidth; });
   const scroll = await line.evaluate(node => node.scrollLeft); assert.ok(scroll > 0, "long path can be read horizontally");
-  await frame.locator("body").evaluate((_, payload) => renderSurveyCorpsTaskView(document.getElementById("root"), payload), payload);
+  await frame.locator("body").evaluate((_, payload) => renderSurveyCorpsTaskView(document.getElementById("root"), payload, { systemLocale: "zh-CN" }), payload);
   assert.deepEqual(await line.evaluate(node => [document.activeElement === node, node.scrollLeft]), [true, scroll], "same-file refresh preserves reading focus and position");
   await frame.locator("body").evaluate(() => { document.activeElement.blur(); window.scrollTo(0, 0); });
   await page.mouse.move(650, 400); await page.mouse.wheel(0, 500); await page.waitForTimeout(120);

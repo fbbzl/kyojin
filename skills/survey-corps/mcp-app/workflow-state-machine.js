@@ -1,7 +1,6 @@
 "use strict";
 
-const { workflowError } = require("./elapsed-tracker");
-const ROLES = ["req", "dev", "cr", "qa"];
+const { object, record, resolveActivity, validateWorkUnit } = require("./workflow-policy");
 const PHASES = new Map([
   ["confirmed", "confirmed"], ["planned", "planned"], ["dev_in_progress", "dev"],
   ["ready_for_cr", "review"], ["cr_blocked", "cr_blocked"], ["ready_for_qa", "qa"],
@@ -27,23 +26,20 @@ const STATUS_NEXT = {
   blocked: ["pending", "running", "needs_user_confirm"],
   needs_user_confirm: ["pending", "running", "blocked"], passed: [],
 };
-const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const record = value => object(value) ? value : {};
 const phaseOf = state => PHASES.get(state);
-const selectedRoles = value => [...new Set((Array.isArray(value) ? value : [value]).filter(role => typeof role === "string").map(role => role.trim().toLowerCase()).filter(role => ROLES.includes(role)))];
 const statusOf = (snapshot, role) => record(record(snapshot.role_details)[role]).status;
 const isRepairPhase = phase => ["cr_blocked", "qa_failed", "qa_conditional"].includes(phase);
 
 function stateOf(snapshot, previous) {
-  const work = record(snapshot.work_unit), roles = selectedRoles(work.roles), phase = phaseOf(snapshot.state);
+  const work = record(snapshot.work_unit), roles = validateWorkUnit(work), phase = phaseOf(snapshot.state);
   const statuses = Object.fromEntries(roles.map(role => [role, statusOf(snapshot, role)]));
-  const active = roles.find(role => statuses[role] === "running");
+  const activity = resolveActivity(snapshot, roles);
   const source = previous && OVERLAY.has(previous.phase) ? previous.source : previous && {
     phase: previous.phase, resume: previous.resume,
   };
   const previousPhase = previous && OVERLAY.has(previous.phase) ? previous.source.phase : previous?.phase;
-  const repairRole = isRepairPhase(phase) ? active || (previousPhase === phase ? previous?.repairRole : null) : previous?.repairRole;
-  return { state: snapshot.state, phase, roles, statuses, active, workUnitId: work.work_unit_id,
+  const repairRole = isRepairPhase(phase) ? activity.active || (previousPhase === phase ? previous?.repairRole : null) : previous?.repairRole;
+  return { state: snapshot.state, phase, roles, statuses, active: activity.active, activityError: activity.error, workUnitId: work.work_unit_id,
     referenceVersion: work.reference_version, resume: RESUME.get(snapshot.resume_state),
     source: OVERLAY.has(phase) ? source || { phase: phaseOf(snapshot.resume_state), resume: null } : null,
     repairRole: phase === "qa" || phase === "complete" ? null : repairRole };
@@ -75,7 +71,6 @@ function phaseRoleError(snapshot, state, phase) {
 function consistencyError(snapshot, state, previous) {
   const { phase, roles, statuses, active } = state;
   if (!phase) return "Unknown workflow state: " + (typeof snapshot.state === "string" ? snapshot.state : "<missing>");
-  if (roles.filter(role => statuses[role] === "running").length > 1) return "Serial workflow permits only one active role";
   if (phase === "hold" || phase === "revision" || TERMINAL.has(phase) && phase !== "complete") {
     if (active) return snapshot.state + " cannot retain a running role";
     if (OVERLAY.has(phase) && !previous && (!state.source.phase || OVERLAY.has(state.source.phase) || TERMINAL.has(state.source.phase) || state.source.phase === "revalidation")) return "An initial hold/revision snapshot requires a valid resume_state";
@@ -163,30 +158,19 @@ function roleTransitionError(previous, next) {
   return null;
 }
 
-function candidate(snapshot, previous) {
-  if (object(snapshot.work_unit)) return stateOf(snapshot, previous);
-  // Legacy pure controls stop a task without changing its authoritative role history.
-  const phase = phaseOf(snapshot.state);
-  if (previous && OVERLAY.has(phase)) return { ...previous, phase, state: snapshot.state,
-    active: undefined, source: OVERLAY.has(previous.phase) ? previous.source : { phase: previous.phase, resume: previous.resume } };
-  return null;
-}
-
 function transition(previous, event) {
   if (!object(event) || event.type !== "SNAPSHOT_RECEIVED") return { error: "Unknown workflow event" };
   const snapshot = event.snapshot;
   if (!object(snapshot)) return { error: "snapshot must be an object" };
   if (typeof snapshot.view_id !== "string" || !snapshot.view_id.trim()) return { error: "snapshot.view_id must be a non-empty string" };
-  const next = candidate(snapshot, previous);
-  if (!object(snapshot.work_unit)) {
-    const error = previous && !next ? "An observed task requires a full work_unit snapshot, except for a pure hold" : next ? phaseTransitionError(previous, next) : null;
-    return { error, next: error ? null : next };
-  }
-  if (!Object.hasOwn(snapshot.work_unit, "roles")) return { error: "snapshot.work_unit.roles is required" };
+  if (!object(snapshot.work_unit)) return { error: "An observed task requires a full work_unit snapshot" };
+  let next;
+  try { next = stateOf(snapshot, previous); }
+  catch (error) { return { error: error.message }; }
   if (previous && previous.workUnitId !== next.workUnitId) return { error: "A view_id cannot change work_unit_id" };
   if (previous && JSON.stringify(previous.roles) !== JSON.stringify(next.roles)) return { error: "A view_id cannot change its selected role order" };
   if (previous?.referenceVersion && previous.referenceVersion !== next.referenceVersion && !(next.phase === "revalidation" || next.phase === "review" && next.statuses.cr !== "passed")) return { error: "A changed reference_version requires revalidation or a new CR review" };
-  const error = workflowError(snapshot) || consistencyError(snapshot, next, previous) ||
+  const error = next.activityError || consistencyError(snapshot, next, previous) ||
     (previous ? phaseTransitionError(previous, next) || roleTransitionError(previous, next) : null);
   return { error, next: error ? null : next };
 }
@@ -206,7 +190,7 @@ function createWorkflowStateMachine({ maxViews = 128 } = {}) {
       if (result.next && !views.has(viewId) && views.size >= maxViews) throw new RangeError(`SC workflow state capacity reached (${maxViews} views); restart the server or reuse an existing view_id`);
       // Keep the validated candidate private even if the callback mutates its input snapshot.
       const next = result.next && structuredClone(result.next);
-      const value = applySnapshot();
+      const value = applySnapshot(next?.active ?? null);
       if (typeof value?.then === "function") throw new TypeError("applySnapshot must return synchronously");
       if (value !== false && value != null && next) views.set(viewId, next);
       return { error: null, value };

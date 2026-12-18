@@ -6,20 +6,21 @@ const vm = require("node:vm");
 
 async function main() {
   const skillPath = path.join(__dirname, "..", "SKILL.md");
-  if (!fs.existsSync(skillPath)) {
-    assert.ok(!fs.existsSync(path.resolve(__dirname, "../../..", ".agents/plugins/marketplace.json")), "source Skill is missing");
-    console.log("Snapshot helper test skipped outside the source tree.");
-    return;
-  }
-  const skill = fs.readFileSync(skillPath, "utf8"), fence = String.fromCharCode(96).repeat(3);
-  const example = skill.split("### 快照更新与输出")[1].split(fence + "javascript")[1].split(fence)[0];
-  const saved = new Map(), calls = [], gitCalls = [], output = [];
-  let mode = "ok", gitMode = "ok", branch = "codex/snapshot-update-test";
-  let telemetryMode = "ok", collectedTelemetry = {}, observedNow = Date.now();
-  const telemetryCalls = [];
+  const skill = fs.readFileSync(skillPath, "utf8");
+  const helperPath = path.join(__dirname, "snapshot-update.js");
+  const helperSource = fs.readFileSync(helperPath, "utf8");
+  assert.match(skill, /snapshot-update\.js/);
+  assert.doesNotMatch(skill, /\{\} 仅恢复服务端|fallbackDirectory|existingTelemetry\.request_samples/);
+
+  const saved = new Map(), calls = [], gitCalls = [], telemetryCalls = [], output = [];
+  let mode = "ok", gitMode = "ok", telemetryMode = "ok", branch = "codex/snapshot-update-test";
+  let collectedTelemetry = {}, observedNow = Date.now();
   const copy = value => JSON.parse(JSON.stringify(value));
+  const sourceDirectory = path.resolve(__dirname);
   const context = vm.createContext({
-    store: (key, value) => saved.set(key, copy(value)), load: key => saved.get(key), text: value => output.push(value),
+    store: (key, value) => saved.set(key, copy(value)),
+    load: key => saved.get(key),
+    text: value => output.push(value),
     Date: { now: () => observedNow },
     tools: {
       exec_command: async args => {
@@ -32,8 +33,8 @@ async function main() {
         }
         if (args.cmd !== "git rev-parse --show-toplevel --abbrev-ref HEAD") throw new Error("unexpected command");
         gitCalls.push({ ...args });
-        if (gitMode === "throw" || (gitMode === "project-throw" && args.workdir)) throw new Error("git unavailable");
-        return gitMode === "error" || (gitMode === "project-error" && args.workdir)
+        if (gitMode === "throw") throw new Error("git unavailable");
+        return gitMode === "error"
           ? { exit_code: 128, output: "not a git repository" }
           : { exit_code: 0, output: "D:/workspace/kyojin\n" + branch + "\n" };
       },
@@ -42,116 +43,90 @@ async function main() {
         if (mode === "throw") throw new Error("transport failed");
         if (mode === "error") return { isError: true, content: [{ type: "text", text: "rejected" }] };
         const accepted = copy(snapshot);
-        accepted.work_unit.metrics = { elapsed_ms: calls.length };
         if (mode === "mismatch") accepted.view_id = "other";
         return { content: [{ type: "text", text: "updated" }], structuredContent: { snapshot: accepted } };
       },
     },
   });
-  vm.runInContext(example.slice(0, example.indexOf("// 后续调用")), context);
-  const update = vm.runInContext("eval(load('sc-update'))", context);
+  const update = vm.runInContext(helperSource, context);
+  saved.set("sc-telemetry-workdir", sourceDirectory);
   collectedTelemetry = {
     context: { input_tokens: 82, window_tokens: 100, observed_at_ms: observedNow - 1000 },
     request_samples: Array.from({ length: 10 }, (_, index) => ({ observed_at_ms: observedNow - 2000 + index, retried: false })),
+    request_events: [{ kind: "final_disconnect", observed_at_ms: observedNow - 500 }],
   };
-  const originalContext = copy(collectedTelemetry.context);
-  const initial = { view_id: "A", state: "dev_in_progress", work_unit: { roles: ["dev"], project_root: "D:/project/root", git: { repository: "kyojin", branch: "main" } }, role_details: { dev: { status: "running", file_activity: { current: "D:/work/a.js" } } }, handoffs: [{ handoff_id: "history" }] };
+  const initial = {
+    view_id: "A", state: "dev_in_progress",
+    work_unit: { work_unit_id: "A", target: "change", roles: ["dev"], reference_version: "v1", project_root: "D:/project/root", git: { repository: "stale", branch: "main" }, telemetry: { context: { input_tokens: 1, window_tokens: 100, observed_at_ms: observedNow - 1 }, request_samples: [{ observed_at_ms: observedNow - 1, retried: true }] } },
+    role_details: { dev: { status: "running", file_activity: { current: "D:/work/a.js" } } }, handoffs: [{ handoff_id: "history" }],
+  };
   const original = copy(initial);
   await update("A", () => {}, initial);
-  assert.equal(telemetryCalls[0].workdir, "D:/project/root/skills/survey-corps/mcp-app", "the helper must locate the repository collector when its directory cache is missing");
-  assert.equal(saved.get("sc-telemetry-workdir"), telemetryCalls[0].workdir, "a successful fallback collector path must be cached");
-  assert.deepEqual(calls[0].work_unit.telemetry.context, collectedTelemetry.context, "the helper must include a fresh context observation");
-  assert.equal(calls[0].work_unit.telemetry.request_samples.length, 10, "the helper must include fresh request samples");
-  assert.deepEqual(calls[0].work_unit.git, { repository: "kyojin", branch: "codex/snapshot-update-test" }, "the helper must replace stale Git metadata from command output");
-  assert.equal(gitCalls[0].workdir, initial.work_unit.project_root, "the helper must read Git from an explicitly configured project root");
-  for (let i = 0; i < 4; i++) await update("A", () => {});
-  assert.equal(calls.length, 1, "same-view no-ops must not call the MCP tool");
-  assert.deepEqual(output, ["updated"], "no-ops must produce neither confirmations nor snapshot output");
-  assert.deepEqual(initial, original, "the caller's initial snapshot must remain unchanged");
-  await update("A", value => { value.role_details.dev.file_activity.current = "D:/work/b.js"; value.role_details.dev.summary = "changed"; });
-  assert.equal(calls.length, 2, "one action must send its changed fields together");
-  assert.deepEqual(calls[1].work_unit.git, calls[0].work_unit.git, "Git metadata must survive full snapshot updates");
-  assert.deepEqual(calls[1].handoffs, initial.handoffs, "full history must survive updates");
-  assert.equal(calls[1].work_unit.metrics.elapsed_ms, 1, "updates must use the server-accepted cache");
-  await update("A", value => { value.state = "needs_user_confirm"; value.role_details.dev.status = "needs_user_confirm"; });
-  assert.equal(calls.length, 3, "state transitions must not be skipped");
-  const other = { ...copy(initial), view_id: "B" };
-  await update("B", () => {}, other);
+  assert.equal(telemetryCalls[0].workdir, sourceDirectory, "collector reads only the explicitly supplied Skill directory");
+  assert.equal(gitCalls[0].workdir, initial.work_unit.project_root, "Git reads only the explicit project root");
+  assert.deepEqual(calls[0].work_unit.telemetry.context, collectedTelemetry.context);
+  assert.equal(calls[0].work_unit.telemetry.request_samples.length, 10);
+  assert.equal(Object.hasOwn(calls[0].work_unit.telemetry, "request_events"), false, "legacy event data must not be used as a fallback");
+  assert.deepEqual(calls[0].work_unit.git, { repository: "kyojin", branch });
+  assert.deepEqual(initial, original, "the caller's snapshot must remain unchanged");
+  assert.deepEqual(saved.get("sc-snapshot:A"), calls[0]);
+  assert.deepEqual(output, ["updated"]);
+
   await update("A", () => {});
-  assert.equal(calls.length, 5, "returning to a cached view must still show that view");
+  assert.equal(calls.length, 1, "same-view no-ops may use the same-view accepted cache for deduplication");
+  await update("A", value => { value.role_details.dev.file_activity.current = "D:/work/b.js"; value.role_details.dev.summary = "changed"; });
+  assert.equal(calls.length, 2, "one action sends its changes together");
+  assert.deepEqual(calls[1].handoffs, initial.handoffs, "full current history remains in the snapshot");
+
+  const other = copy(initial); other.view_id = "B"; other.work_unit.work_unit_id = "B";
+  await update("B", () => {}, other);
+  const countBeforeReturn = calls.length;
+  await update("A", value => { value.role_details.dev.summary = "A is current"; });
+  assert.equal(calls.length, countBeforeReturn + 1, "same-view cache can support an explicit update after switching views");
   await update("A", () => {}, saved.get("sc-snapshot:A"));
-  assert.equal(calls.length, 6, "explicit restore or server restart must allow a forced send");
+  assert.equal(calls.length, countBeforeReturn + 2, "an explicitly supplied full snapshot forces a send");
+
+  const failureCount = calls.length;
+  await assert.rejects(update("missing", () => {}), /full authoritative snapshot/);
+  await assert.rejects(update("wrong", () => {}, initial), /full authoritative snapshot/);
+  assert.equal(calls.length, failureCount, "missing or mismatched snapshots fail before calling the tool");
+
   for (const failure of ["error", "mismatch", "throw"]) {
     mode = failure;
-    const before = copy(saved.get("sc-snapshot:A")), count = calls.length;
+    const before = copy(saved.get("sc-snapshot:A"));
     await assert.rejects(update("A", value => { value.role_details.dev.summary = "unaccepted"; }));
-    assert.deepEqual(saved.get("sc-snapshot:A"), before, "failed updates must not overwrite accepted state");
-    assert.equal(saved.get("sc-current-view"), null, "failure must invalidate no-op suppression");
+    assert.deepEqual(saved.get("sc-snapshot:A"), before, "failed updates preserve the last accepted cache");
+    assert.equal(saved.get("sc-current-view"), null, "failure invalidates no-op suppression");
     mode = "ok";
     await update("A", () => {});
-    assert.equal(calls.length, count + 2, "a retry must send even unchanged cached state");
   }
-  const count = calls.length;
-  await assert.rejects(update("missing", () => {}));
-  await assert.rejects(update("wrong", () => {}, initial));
-  assert.equal(calls.length, count, "missing or mismatched caches must fail before calling the tool");
-  branch = "codex/branch-only-change";
-  await update("A", () => {});
-  assert.equal(calls.length, count + 1, "a branch-only change must send a snapshot update");
-  assert.equal(calls.at(-1).work_unit.git.branch, branch);
-  gitMode = "project-error";
-  const fallbackGitCallCount = gitCalls.length;
-  await update("A", value => { value.role_details.dev.summary = "fallback to session directory"; });
-  assert.equal(gitCalls.length, fallbackGitCallCount + 2, "a failed project-root Git read must retry in the session directory");
-  assert.equal(gitCalls.at(-2).workdir, initial.work_unit.project_root);
-  assert.equal(Object.hasOwn(gitCalls.at(-1), "workdir"), false, "the Git retry must use the session working directory");
-  assert.equal(calls.at(-1).work_unit.git.branch, branch, "the fallback read must populate the current branch");
-  for (const failure of ["error", "throw"]) {
-    gitMode = failure;
-    const failedReadCount = gitCalls.length;
-    await update("A", value => { value.work_unit.git = { repository: "stale", branch: "old" }; value.role_details.dev.summary = "git failed: " + failure; });
-    assert.equal(gitCalls.length, failedReadCount + 2, "a failed project-root and session Git read must both be observed");
-    assert.equal(Object.hasOwn(calls.at(-1).work_unit, "git"), false, "a failed Git command must clear stale metadata");
-  }
-  telemetryMode = "ok";
-  collectedTelemetry = {};
-  await update("A", value => { value.role_details.dev.summary = "empty telemetry sample"; });
-  assert.deepEqual(calls.at(-1).work_unit.telemetry.context, originalContext, "an empty telemetry collection must retain a still-fresh context observation");
-  assert.equal(calls.at(-1).work_unit.telemetry.request_samples.length, 10, "an empty collection must retain fresh request samples");
+
+  gitMode = "error";
+  const failedGitCount = gitCalls.length;
+  await update("A", value => { value.work_unit.git = { repository: "old", branch: "old" }; value.role_details.dev.summary = "Git unavailable"; });
+  assert.equal(gitCalls.length, failedGitCount + 1, "a failed project Git read is not retried elsewhere");
+  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "git"), false, "failed Git data is omitted");
+  gitMode = "ok";
+  await update("A", value => { value.work_unit.project_root = "relative/path"; value.role_details.dev.summary = "invalid root"; });
+  assert.equal(gitCalls.at(-1).workdir, "D:/project/root", "an invalid project root does not trigger an alternate-directory read");
+  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "git"), false);
+
+  telemetryMode = "ok"; collectedTelemetry = {};
+  await update("A", value => { value.role_details.dev.summary = "no new observations"; });
+  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "telemetry"), false, "empty samples remove prior telemetry rather than retaining it");
   telemetryMode = "throw";
-  await update("A", value => { value.role_details.dev.summary = "failed telemetry sample"; });
-  assert.equal(calls.at(-1).work_unit.telemetry.request_samples.length, 10, "collector failure must retain fresh request samples");
-  telemetryMode = "ok";
-  collectedTelemetry = { context_invalidated: true };
-  await update("A", value => { value.role_details.dev.summary = "compacted context"; });
-  assert.equal(Object.hasOwn(calls.at(-1).work_unit.telemetry, "context"), false, "compaction must clear the previous context observation");
-  assert.equal(Object.hasOwn(calls.at(-1).work_unit.telemetry, "context_invalidated"), false, "the internal compaction marker must not reach the snapshot");
-  assert.equal(calls.at(-1).work_unit.telemetry.request_samples.length, 10, "context compaction must retain fresh request samples");
-  observedNow += 3600001;
-  collectedTelemetry = {};
-  await update("A", value => { value.role_details.dev.summary = "expired telemetry"; });
-  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "telemetry"), false, "an empty collection must remove telemetry after all observations expire");
-  const noData = copy(initial);
-  noData.view_id = "C";
-  telemetryMode = "ok";
-  await update("C", () => {}, noData);
-  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "telemetry"), false, "the first empty collection must leave telemetry absent");
-  const unavailableCutoff = observedNow - 3600001, freshSample = { observed_at_ms: observedNow - 1000, retried: true };
-  for (const [id, projectRoot, context] of [
-    ["D", undefined, { input_tokens: 40, window_tokens: 100, observed_at_ms: unavailableCutoff }],
-    ["E", "relative/project", { input_tokens: 41, window_tokens: 100, observed_at_ms: observedNow - 1000 }],
-  ]) {
-    saved.delete("sc-telemetry-workdir");
-    const unavailable = { ...copy(initial), view_id: id, work_unit: { ...copy(initial.work_unit), project_root: projectRoot, telemetry: { context, request_samples: [{ observed_at_ms: unavailableCutoff, retried: false }, freshSample] } } };
-    const beforeTelemetryCalls = telemetryCalls.length;
-    await update(id, () => {}, unavailable);
-    const cleaned = calls.at(-1).work_unit.telemetry;
-    assert.equal(telemetryCalls.length, beforeTelemetryCalls, id + " must not try collecting without a usable collector directory");
-    assert.equal(saved.has("sc-telemetry-workdir"), false, id + " must leave the absent collector cache uninitialized");
-    assert.deepEqual(cleaned.request_samples, [freshSample], id + " must remove expired samples and preserve fresh ones");
-    if (id === "D") assert.equal(Object.hasOwn(cleaned, "context"), false, "an expired context must be removed when the collector path is absent");
-    else assert.deepEqual(cleaned.context, context, "a fresh context must be retained when project_root is invalid");
-  }
-  console.log("Snapshot helper regression passed: no-op, full updates, switching, force, cache and failure handling.");
+  await update("A", value => { value.role_details.dev.summary = "collector failed"; });
+  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "telemetry"), false, "collector failure omits telemetry");
+  telemetryMode = "ok"; collectedTelemetry = { context_invalidated: true, context: { input_tokens: 50, window_tokens: 100, observed_at_ms: observedNow - 1000 } };
+  await update("A", value => { value.role_details.dev.summary = "context compacted"; });
+  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "telemetry"), false, "compaction does not reuse old observations");
+
+  saved.delete("sc-telemetry-workdir");
+  const beforeTelemetryCalls = telemetryCalls.length;
+  await update("A", value => { value.role_details.dev.summary = "collector path absent"; });
+  assert.equal(telemetryCalls.length, beforeTelemetryCalls, "an absent collector path is not searched elsewhere");
+  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "telemetry"), false);
+
+  console.log("Snapshot update helper passed: explicit snapshots, same-view updates, no-op deduplication, and no fallback data.");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

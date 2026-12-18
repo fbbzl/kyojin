@@ -1,11 +1,12 @@
 # SC 任务视图
 
-任务视图的渲染实现位于 [sc-task-view.js](mcp-app/assets/sc-task-view.js)。[sc-task-view.html](mcp-app/assets/sc-task-view.html) 保留页面结构、CSS、响应式布局及动效样式。[task-view-template.js](mcp-app/task-view-template.js) 将 JS 嵌入模板，供 [server.js](mcp-app/server.js) 返回 MCP App resource，宿主无需加载相对脚本 URL。调整展示行为时直接修改实现并运行对应回归检查。
+任务视图的渲染实现位于 [sc-task-view.js](mcp-app/assets/sc-task-view.js)，宿主消息桥位于 [sc-task-view-host.js](mcp-app/assets/sc-task-view-host.js)。[sc-task-view.html](mcp-app/assets/sc-task-view.html) 只保留页面结构、CSS、响应式布局及动效样式。[task-view-template.js](mcp-app/task-view-template.js) 将渲染和宿主 JS 嵌入模板，供 [server.js](mcp-app/server.js) 返回 MCP App resource，宿主无需加载相对脚本 URL。视图只渲染完整快照中明确提供的数据；无效快照显示错误并隐藏旧视图，不恢复旧快照或生成替代内容。调整展示行为时直接修改 JS 并运行对应回归检查。
 
 ## 实现定位
 
 | 展示能力 | JS 入口 | 回归检查（mcp-app 下） |
 | --- | --- | --- |
+| MCP App 初始化、结果接收与错误显隐 | `sc-task-view-host.js` | `test-app-bridge-contract.js`、`test-cr-contract.js` |
 | 本地化、工作模式和阶段文案 | `resolveLocale`、`taskStatus`、`modeStage` | `test-role-phase.js`、`test-role-phase-behavior.js`、`test-ui-contract.js` |
 | 活动角色、角色顺序、展开与焦点 | `resolveActiveRole`、`renderRoles`、`enforceSingleOpen` | `test-ui-contract.js`、`test-ui-behavior.js` |
 | 详情、结束总结和键盘选择 | `isExecutionFinished`、`taskSummaryNode`、`bindRolePreview` | `test-task-conclusion.js`、`test-ui-behavior.js`、`test-pointer-exit-behavior.js` |

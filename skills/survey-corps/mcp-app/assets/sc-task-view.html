@@ -4,7 +4,7 @@
 -->
 <section class="sc-task-view">
   <style>
-    .sc-task-view { --bg:#080b10; --panel:#0d1219; --panel-active:#101923; --line:#4b5869; --text:#e8edf3; --muted:#9ba8b8; --focus:#b9e2ff; --pending:#95a3b5; --active:#46b8ee; --completed:#27c9b0; --ok:#4bd882; --warn:#e9c85c; --revision:#ec9b4f; --danger:#ed7589; --unknown:#fff; --motion-period:1.8s; box-sizing:border-box; width:min(680px,100%); margin:0 auto; padding:20px; border:2px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:13px/1.6 "Segoe UI Variable","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif; }
+    .sc-task-view { --bg:#080b10; --panel:#0d1219; --panel-active:#101923; --line:#4b5869; --text:#e8edf3; --muted:#9ba8b8; --focus:#b9e2ff; --pending:#95a3b5; --active:#46b8ee; --completed:#27c9b0; --ok:#4bd882; --warn:#e9c85c; --revision:#ec9b4f; --danger:#ed7589; --motion-period:1.8s; box-sizing:border-box; width:min(680px,100%); margin:0 auto; padding:20px; border:2px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:13px/1.6 "Segoe UI Variable","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif; }
     html, body, .sc-task-view, .sc-task-view * { scrollbar-width:none; }
     html::-webkit-scrollbar, body::-webkit-scrollbar, .sc-task-view::-webkit-scrollbar, .sc-task-view *::-webkit-scrollbar { width:0; height:0; display:none; }
     .sc-task-view *, .sc-task-view *::before, .sc-task-view *::after { box-sizing:inherit; }
@@ -124,7 +124,6 @@
     .sc-task-view.is-finished .sc-task-view__role-preview > .sc-task-view__file-activity { display:none; }
     .sc-task-view__role-preview.is-showing-summary .sc-task-view__preview-body { display:none; }
     .sc-task-view__preview-body:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
-    .sc-task-view__preview-empty { color:var(--muted); }
     .sc-task-view details { min-width:0; border:2px solid var(--line); border-radius:6px; background:var(--panel); transition:border-color 160ms ease,background-color 160ms ease,box-shadow 160ms ease; }
     .sc-task-view details[data-sc-role]:hover { box-shadow:0 3px 12px color-mix(in srgb,#000 28%,transparent); }
     .sc-task-view details[data-sc-role] { position:relative; width:100%; border-width:2px; border-color:var(--line); }
@@ -168,8 +167,6 @@
     .sc-task-view .sc-task-view__state--danger { color:var(--danger); }
     .sc-task-view .sc-task-view__state--waiting { color:var(--warn); }
     .sc-task-view .sc-task-view__state--revision { color:var(--revision); }
-    .sc-task-view .sc-task-view__state--unknown { color:var(--unknown); }
-    .sc-task-view .sc-task-view__placeholder { color:#fff; }
     .sc-task-view__detail { display:grid; gap:16px; padding:12px 0; border-top:2px solid #273241; }
     .sc-task-view__detail-field, .sc-task-view__summary-content > section { min-width:0; padding:10px 12px; border:2px solid var(--line); border-radius:6px; }
     .sc-task-view .sc-task-view__detail-field > h3 { margin:0 0 8px; font-size:13px; }
@@ -177,7 +174,6 @@
     .sc-task-view [data-sc-preview-body].is-detail-revealing { animation:sc-preview-reveal 180ms ease-out 1; }
     .sc-task-view__detail ul { margin:5px 0 0; padding-left:18px; }
     .sc-task-view__detail li, .sc-task-view__detail p { overflow-wrap:anywhere; }
-    .sc-task-view__empty { color:#fff; font-style:italic; }
     .sc-task-view__play { padding:5px 9px; border:2px solid var(--line); border-radius:5px; background:var(--panel); color:var(--text); font:inherit; cursor:pointer; transition:background-color 160ms ease; }
     .sc-task-view__play:hover { border-color:var(--focus); color:var(--focus); }
     .sc-task-view__play:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
@@ -218,7 +214,7 @@
           <span class="sc-task-view__context-pack" data-sc-context-usage>
             <span class="sc-task-view__usage-track" data-sc-usage-track aria-hidden="true"><span class="sc-task-view__usage-fill" data-sc-usage-fill></span></span>
           </span>
-          <span class="sc-task-view__request-pack" data-sc-request-pack data-state="unknown">
+          <span class="sc-task-view__request-pack" data-sc-request-pack hidden>
             <svg class="sc-task-view__request-icon" data-sc-request-icon viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" role="img"><title data-sc-request-title></title><path d="M2 7.5a12 12 0 0 1 16 0M5 10.5a7.5 7.5 0 0 1 10 0M8 13.5a3 3 0 0 1 4 0M10 16.5h.01"/><path data-sc-offline-x d="m5 5 10 10M15 5 5 15" stroke-width="2.4"/></svg>
           </span>
         </div>
