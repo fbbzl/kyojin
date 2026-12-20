@@ -282,7 +282,8 @@ assert.doesNotMatch(snapshotExample, /\nwork_unit\.metrics:/, "snapshot example 
 assertTaskViewMatch(/服务端累计每个角色用时.*视图不计时或推算/, "the server owns elapsed time and the view must not invent it");
 assertSkillMatch(/work_unit\.roles 只列本轮执行的角色，不沿用历史角色链/, "role selection must be scoped to the current work unit");
 assertSkillMatch(/已登记 Bug 默认从 dev 开始/, "registered bugs must start from DEV unless a requirement remains unclear");
-assertSkillMatch(/授予角色执行权前，先把角色更新为 running 并成功提交快照，再授予执行权/, "the role timer must start before subagent work begins");
+assertSkillMatch(/先成功提交[^。\r\n]*status=running[^。\r\n]*快照，再通知 subagent 执行/, "the role timer must start before subagent work begins");
+assertSkillMatch(/发送方创建 pending；接收方独占填写 accepted、needs_revision 或 rejected。needs_revision 后由发送方补齐同一记录并重新设为 pending/,"handoff decisions and same-record resubmission must have distinct owners");
 assert.match(appTemplate, /border-radius:8px/, "task view must use a restrained rounded outer surface");
 assert.match(appTemplate, /border-radius:6px/, "cards must use restrained rounded corners");
 assert.match(appTemplate, /transition:box-shadow 160ms ease/, "cards must use short hover transitions");
@@ -332,7 +333,7 @@ assert.equal(activity(repairInput),"qa","a bound test-asset repair may run witho
 for(const mutate of [v=>{v.handoffs=[];},v=>{v.handoffs[0].reference_version="old";},v=>{v.role_details.cr.blocker_type="bug";}]){const value=structuredClone(repairInput);mutate(value);assert.throws(()=>activity(value),/QA can run only when selected CR has passed/,"invalid repair authority must reject the snapshot");}
 assert.throws(()=>activity({state:"dev_in_progress",work_unit:{roles:["cr","dev"]},role_details:{cr:{status:"pending"},dev:{status:"running"}}}),/preceding role cr/,"an explicit pending predecessor cannot be skipped");
 for(const [state,label] of [["passed","任务完成"],["qa_success","任务完成"],["skipped","已跳过"]]){assert.equal(featureStatus(state),"功能开发 · "+label);assert.throws(()=>resolveActiveRole({state,work_unit:{roles:selectedRoles},role_details:validDetails},selectedRoles),/cannot retain a running role/,"terminal state cannot suppress stale running activity");}
-assertSkillMatch(/CR 未通过时 QA 保持 pending.*CR 限定的独立测试资产/,"only scoped asset repair may precede CR approval");
+assertSkillMatch(/CR 首次通过前，QA 保持 pending；获授权的[^。\r\n]*独立测试资产返修[^。\r\n]*除外。CR 通过后，QA 可转 running/,"only scoped asset repair may precede CR approval");
 for (const [state, label, tone] of [["paused", "已暂停", "waiting"], ["waiting", "等待中", "waiting"], ["failed", "失败", "danger"], ["cancelled", "已取消", "pending"], ["canceled", "已取消", "pending"], ["complete", "任务完成", "passed"], ["done", "任务完成", "passed"], ["successful", "任务完成", "passed"]]) {
   assert.equal(featureStatus(state), "功能开发 · "+label, `${state} must display its supported global state label`);
   assert.equal(stateClass(state), `sc-task-view__state--${tone}`, `${state} must use its supported global state tone`);
@@ -486,6 +487,8 @@ assert.doesNotMatch(appTemplate, /data-sc-field="resume_state"|data-sc-state-ref
 assertTaskViewMatch(/视图不读取本机配置.*也不渲染状态机、resume_state/, "task view contract must keep the state machine and resume_state out of the UI");
 assertSkillDoesNotMatch(/视图必须展示.*resume_state/, "skill must not require resume_state rendering");
 assertTaskViewMatch(/handoffs 仅作为权威交接记录/, "the snapshot contract must keep handoffs authoritative");
+assertSkillMatch(/编排者须在设置接收角色为 running 前.*核对当前工作单元最新交接.*标记为 accepted。前置条件满足后.*先成功提交.*快照，再通知 subagent 执行。视图和状态机.*不证明普通交接已接受，也不授予执行权/,"ordinary handoff acceptance must be an orchestrator prerequisite");
+assertTaskViewMatch(/handoff_result=needs_revision 不改任务 state 或角色 status，也不要求 resume_state/,"handoff material revision must not change task resume state");
 assertTaskViewMatch(/也不渲染.*完整交接记录/, "full handoff records must remain outside the minimal view");
 assertSkillDoesNotMatch(/handoffs?.*(session log|Session log|逐条展示其自身)/, "skill must not require handoff or session-log rendering");
 assert.match(appTemplate, /if \(index\) \{ const connector=document\.createElement\("span"\);.*dataset\.scConnectorFrom=selectedRoles\[index-1\]; connector\.dataset\.scConnectorTo=role/s, "decorative connectors must connect roles only, without an arrow from task context");
@@ -644,7 +647,10 @@ assert.doesNotMatch(appTemplate, /sc-task-view__preview-link::after/, "the horiz
 assert.match(appTemplate, /link\.hidden=pendingHover\|\|link\.closest\("\[data-sc-role\]"\)\.dataset\.scRole!==role/, "all ownership links must hide with a pending hover and otherwise follow the current preview owner");
 assert.doesNotMatch(appTemplate, /details\[data-sc-role\]:hover \{[^}]*transform:/, "role hover must not move its hit target");
 assert.match(appTemplate, /@keyframes sc-preview-reveal \{ from \{ opacity:0; \} to \{ opacity:1; \} \}/, "preview switching must fade without moving its content");
-assertWorkflowMatch(/同一交接从 pending 变为 accepted 时保留 handoff_id/, "the workflow protocol must retain stable handoff identity");
+assertWorkflowMatch(/handoff_id 可选；若已分配.*从 pending 经 needs_revision、重新 pending 到 accepted 均沿用该 ID/,"handoff identity must remain stable when the optional ID is assigned");
+assertWorkflowMatch(/顶层 state=needs_revision 表示当前阶段产物需按原范围与基线修订，停止运行角色并用 resume_state 恢复/,"task-level revision must have a distinct resumable meaning");
+assertWorkflowMatch(/handoff_result=needs_revision 只要求补齐或澄清交接材料，任务 state 和角色 status 不变/,"handoff material revision must not restart role work");
+assertWorkflowMatch(/额外取证、修改或测试时，按相应返修或复验门禁执行/,"role work must follow its repair or revalidation gate");
 
 for (const tone of ["pending", "active", "completed", "passed", "danger", "waiting", "revision"]) assert.match(appTemplate, new RegExp(`sc-task-view__state--${tone} \\{[^}]*color:`), `${tone} must define a semantic status color`);
 assert.doesNotMatch(appTemplate, /state--unknown|--unknown|sc-task-view__empty/, "unknown or missing values must not receive placeholder styling");

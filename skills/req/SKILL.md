@@ -2,7 +2,7 @@
 name: req
 description: "Use when user intent needs requirement clarification, business modeling, acceptance criteria, boundary definition, or change-impact analysis before implementation."
 metadata:
-  version: 1.4.7
+  version: 1.4.8
 ---
 
 # req 子代理剧本
@@ -79,4 +79,4 @@ requirement:
 
 只有实际存在时才补充 `scope`、`non_goals`、`success_metrics`、`assumptions` 和 `open_questions`；其中 `scope` 只表示需求边界，执行范围使用公共 `work_unit.scope`。成功指标说明基线、数据来源、测量窗口、阈值和责任人。发生需求冲突时才记录 `decision_log`，并写明双方来源与版本、裁决范围和授权依据、裁决证据、时间、有效期及适用范围；无法证明裁决或失效边界时保持 `needs_user_confirm`。发生需求变更时才记录 `change_impact` 和 `invalidates`，提供前后差异并精确列出失效的需求、验收、方案协议、API、文件、测试与发布产物 ID。`source_evidence` 保留依据来源，`traceability` 保留来源到需求、验收及交付产物的映射，两者不互相替代。
 
-交给 `dev`：已确认需求、验收标准和实际存在的假设、开放问题或变更影响。如使用过媒介对齐，附当前媒介产物定位及已纳入结论的反馈 ID。交接基础字段与接收反馈遵循 `survey-corps` 唯一模板，本角色只补充 `requirement_version`、`acceptance_ids` 及上述条件字段，不复制公共身份、范围和证据字段。
+本轮仅做需求澄清时，将需求与验收标准直接交编排者核验，不启动 `dev`，不生成跨角色交接。已选 `dev` 时，交给 `dev`：已确认需求、验收标准和实际存在的假设、开放问题或变更影响。如使用过媒介对齐，附当前媒介产物定位及已纳入结论的反馈 ID。交接基础字段与接收反馈遵循 `survey-corps` 唯一模板，本角色只补充 `requirement_version`、`acceptance_ids` 及上述条件字段，不复制公共身份、范围和证据字段。

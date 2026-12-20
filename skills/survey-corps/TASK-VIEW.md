@@ -45,15 +45,15 @@ role_details:
     status: pending
 ```
 
-work_unit.roles 只包含本轮实际角色。每个已选角色都必须在 role_details 中有详情和合法状态：pending、running、passed、blocked、needs_user_confirm。不要沿用旧工作单元的角色链。state 由编排者显式维护，不能从 handoffs 推导；handoffs 仅作为权威交接记录，不作为角色状态或独立面板展示。暂停、等待、阻断和结束快照都要停止运行角色；首次恢复暂停或补材料需提供 resume_state，基线失效进入 needs_revalidation 并从最早失效阶段复验。
+每个已选角色在 role_details 中都须有合法状态：pending、running、passed、blocked 或 needs_user_confirm。编排者显式维护 state；handoffs 仅作为权威交接记录。暂停、等待用户、全局 blocked 或结束时，同一快照停止所有运行角色。cr_blocked、qa_failed 和 qa_conditional 是[限定返修](WORKFLOW-PROTOCOL.md#返修)阶段，允许获授权的返修角色 running。首次快照的顶层 state 为暂停、等待、全局 blocked、needs_user_confirm 或 needs_revision 时须给出 resume_state，已有会话按原阶段恢复；handoff_result=needs_revision 不改任务 state 或角色 status，也不要求 resume_state。
 
-work_unit 的必填字段只有 work_unit_id、target、task_type、roles 和 reference_version。其他项目元数据、范围、总结、验收、风险、证据、计时和遥测仅在当前结论需要时填写；不为字段完整度增加空值。work_unit.summary 与 execution_finished=true 只用于记录本轮收尾，不代表工作流通过；恢复前清除该标记。
+可选字段按需提供，不填空值。每轮结束前停止运行角色，填写 work_unit.summary、verified_scope、unverified_scope 及 execution_finished=true；该标记仅表示本轮收尾，不代表工作流通过，恢复前清除。
 
 项目名、项目根目录及已启用的项目 MCP 必须由编排者明确提供；不得猜测名称、搜索本机配置或填写未验证的工具。project_mcps 仅列当前项目已初始化且本会话可用的 MCP 名称。若明确提供 project_root，它必须是本地绝对路径；Git、遥测目录或操作文件路径不符合 helper/schema 约束时停止快照更新。
 
 ### 操作文件
 
-只有真实操作文件切换才记录 role_details.<role>.file_activity={previous?,current,next?}。路径必须是本地绝对路径；拒绝 UNC、URL、控制字符和 .. 段。明确了 project_root 后，根目录外的文件会被拒绝。subagent 在开始或切换前通过协作消息报告；完成后清除 current，next 只填已确定路径。不扫描文件时间或从摘要推断。
+`role_details.<role>.file_activity={previous?,current,next?}` 只记录真实操作。subagent 在开始或切换文件前报告；同文件不重复上报，操作结束后移除整个 file_activity，next 只填已确定路径。只接受本地绝对路径，拒绝 UNC、URL、控制字符和 `..` 段；指定 project_root 时不得越出项目根。不扫描文件时间或从摘要推断。
 
 ### 计时与遥测
 
