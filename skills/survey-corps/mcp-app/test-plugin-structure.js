@@ -29,8 +29,8 @@ if (skill) {
   assert.match(skill, /show_sc_task_view\(snapshot\) -> ui:\/\/survey-corps\/task-view -> 宿主内嵌 iframe/, "skill must declare the single MCP App rendering path");
   assert.match(skill, /show_sc_task_view.*工具缺失.*blocked/s, "skill must block when the MCP App tool is unavailable");
   assert.doesNotMatch(skill, /Prepare-ScTaskView|create\(view_id\)|文本降级/, "skill must not retain a fallback rendering path");
-  assert.match(skill, /全局 `blocked` 的合法来源包括.*P0\/P1.*未授权执行.*任务视图 MCP.*subagent/s, "skill must declare every global blocked source");
-  assert.doesNotMatch(skill, /P0\/P1 或未授权执行进入 `blocked`|达到 P0\/P1 或发生未授权执行时才进入全局 `blocked`/, "skill retains the obsolete restricted blocked semantics");
+  assert.match(skill, /全局 blocked 的合法来源包括.*P0\/P1.*未授权执行.*任务视图 MCP.*subagent/s, "skill must declare every global blocked source");
+  assert.doesNotMatch(skill, /P0\/P1 或未授权执行进入 blocked|达到 P0\/P1 或发生未授权执行时才进入全局 blocked/, "skill retains the obsolete restricted blocked semantics");
   assert.match(skill, /sc-task-view:<work_unit_id>.*不是路径/, "skill must define view_id as a stable non-path logical identifier");
 }
 if (isSourceTree) {

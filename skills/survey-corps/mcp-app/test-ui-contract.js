@@ -10,12 +10,15 @@ const appTemplate = ["sc-task-view.html", "sc-task-view.js"].map(file => fs.read
 const workflowPolicy = fs.readFileSync(path.join(__dirname, "workflow-policy.js"), "utf8");
 const skillPath = path.join(__dirname, "..", "SKILL.md");
 const taskViewPath = path.join(__dirname, "..", "TASK-VIEW.md");
+const workflowProtocolPath = path.join(__dirname, "..", "WORKFLOW-PROTOCOL.md");
 const repositoryRoot = path.resolve(__dirname, "..", "..", "..");
 const isSourceTree = fs.existsSync(path.join(repositoryRoot, ".agents", "plugins", "marketplace.json"));
 assert.ok(!isSourceTree || fs.existsSync(skillPath), "repository Skill is missing from the source tree");
 assert.ok(!isSourceTree || fs.existsSync(taskViewPath), "task view contract is missing from the source tree");
+assert.ok(!isSourceTree || fs.existsSync(workflowProtocolPath), "workflow protocol reference is missing from the source tree");
 const skill = isSourceTree ? fs.readFileSync(skillPath, "utf8") : null;
 const taskView = isSourceTree ? fs.readFileSync(taskViewPath, "utf8") : null;
+const workflowProtocol = isSourceTree ? fs.readFileSync(workflowProtocolPath, "utf8") : null;
 const script = appDocument.match(/<script>([\s\S]*?)<\/script>/)[1];
 const context = { window: { addEventListener() {}, removeEventListener() {} } };
 vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.statusContract={resolveLocale,copyByLocale,stateClass,taskStatus,renderGitInfo,resolveActiveRole,renderWorkflowMotion,renderRootMetadata,taskSummaryNode,roleEmoji,validateSnapshotForView,filePath,absoluteFilePath,observeFileActivity,handoffFiles,displayFilePath,setFileSlot,previewRoleFor};})();"), context, { timeout: 1000 });
@@ -86,7 +89,9 @@ assert.match(appTemplate, /file-slot \{[^}]*padding:0 8px;/, "file rows must ret
 const assertSkillMatch = (pattern, message) => { if (skill) assert.match(skill, pattern, message); };
 const assertSkillDoesNotMatch = (pattern, message) => { if (skill) assert.doesNotMatch(skill, pattern, message); };
 const assertTaskViewMatch = (pattern, message) => { if (taskView) assert.match(taskView, pattern, message); };
-const snapshotExample = skill?.match(/### 任务视图数据契约[\s\S]*?```yaml\r?\n([\s\S]*?)\r?\n```/)?.[1] || "";
+const assertWorkflowMatch = (pattern, message) => { if (workflowProtocol) assert.match(workflowProtocol, pattern, message); };
+const fence = String.fromCharCode(96).repeat(3);
+const snapshotExample = taskView?.match(new RegExp("## 快照最小结构[\\s\\S]*?" + fence + "yaml\\r?\\n([\\s\\S]*?)\\r?\\n" + fence))?.[1] || "";
 const workUnitExample = snapshotExample.match(/^work_unit:\r?\n([\s\S]*?)(?=^[^\s#][^:\r\n]*:)/m)?.[1] || "";
 
 const gitNode = {};
@@ -269,14 +274,15 @@ assert.match(appTemplate, /elapsed\.className="sc-task-view__role-elapsed"/, "co
 assert.doesNotMatch(appTemplate, /data-sc-preview-role|data-sc-preview-state|data-sc-preview-metrics|sc-task-view__preview-heading|sc-task-view__preview-identity|sc-task-view__role-metrics/, "the detail preview must not retain its removed header or duplicate metrics");
 assert.match(appTemplate, /function renderTaskMetrics\(root,work,state,copy\) \{[^}]*const visible=finishedStatuses\.has\(normalizedStatus\(state\)\)&&hasElapsed;/, "task elapsed must render only when supplied and the task is terminal");
 assert.match(appTemplate, /root\.__scSummaryInPreview=summaryInPreview;\s*renderTaskMetrics\(root,work,state,copy\);/, "task metrics must be refreshed on every snapshot with its current status");
-if (skill) assert.match(workUnitExample, /^  metrics:.*elapsed_ms/m, "snapshot example must nest elapsed time as a direct work_unit field");
+if (taskView) {
+  assert.equal((workUnitExample.match(/^  [a-z_]+:/gm) || []).length, 5, "minimal snapshot example must keep only the five required work_unit fields");
+  for (const field of ["work_unit_id", "target", "task_type", "roles", "reference_version"]) assert.match(workUnitExample, new RegExp("^  " + field + ":", "m"), "minimal snapshot example must include " + field);
+}
 assert.doesNotMatch(snapshotExample, /\nwork_unit\.metrics:/, "snapshot example must not document task metrics as a root-level dotted key");
-assertSkillMatch(/role_details:\s+#[^\r\n]*[\s\S]*?metrics:.*elapsed_ms/, "snapshot contract must document role elapsed time");
-assertSkillMatch(/服务端.*累计/, "the server must own elapsed time accumulation");
-assertSkillMatch(/视图不得自行计时(?:、|或)推算/, "view must not invent elapsed time");
-assertSkillMatch(/work_unit\.roles` 只列本轮实际执行的角色，不沿用历史工作单元的角色链/, "role selection must be scoped to the current work unit");
-assertSkillMatch(/已登记 Bug 的默认链路为 `dev -> cr -> qa`.*才前置 `req`/, "registered bugs must not add REQ unless requirement clarification is necessary");
-assertSkillMatch(/授予角色执行权前，先提交.*status=running.*再通知对应 subagent 开始角色工作/, "the role timer must start before subagent work begins");
+assertTaskViewMatch(/服务端累计每个角色用时.*视图不计时或推算/, "the server owns elapsed time and the view must not invent it");
+assertSkillMatch(/work_unit\.roles 只列本轮执行的角色，不沿用历史角色链/, "role selection must be scoped to the current work unit");
+assertSkillMatch(/已登记 Bug 默认从 dev 开始/, "registered bugs must start from DEV unless a requirement remains unclear");
+assertSkillMatch(/授予角色执行权前，先把角色更新为 running 并成功提交快照，再授予执行权/, "the role timer must start before subagent work begins");
 assert.match(appTemplate, /border-radius:8px/, "task view must use a restrained rounded outer surface");
 assert.match(appTemplate, /border-radius:6px/, "cards must use restrained rounded corners");
 assert.match(appTemplate, /transition:box-shadow 160ms ease/, "cards must use short hover transitions");
@@ -300,11 +306,11 @@ assert.match(appTemplate, /function renderProjectMcps\(root,work\)[\s\S]*?work\.
 assert.match(appTemplate, /function textElement\(tag,text\)[\s\S]*?node\.textContent=text[\s\S]*?const listItems=values=>values\.map\(text=>textElement\("li",text\)\)/, "shared text and list helpers must preserve literal output");
 assert.ok(appTemplate.includes('if (!/^[a-z][a-z0-9._-]{0,63}$/i.test(name)) throw new TypeError("Task view project MCP name is invalid");'), "project MCP names must retain supplied case and reject unsafe identifiers");
 assert.doesNotMatch(appTemplate, /new Set\(work\.project_mcps|navigator\.onLine|requestStatusByPack|refreshRequestStatuses/, "the renderer must preserve listed MCPs and use current snapshot telemetry only");
-assertSkillMatch(/project_mcps: \[\].*当前项目已生效的 MCP 名称/, "snapshot contract must declare explicit project MCP names");
-assertTaskViewMatch(/不猜测或读取本机项目配置/, "project MCP display must not scan local host configuration");
+assertTaskViewMatch(/project_mcps 仅列当前项目已初始化且本会话可用的 MCP 名称/, "snapshot contract must declare explicit project MCP names");
+assertTaskViewMatch(/不得猜测名称.*搜索本机配置/, "project MCP display must not scan local host configuration");
 assert.doesNotMatch(appTemplate, /@media \(max-width:560px\)[^\r\n]*\.sc-task-view__(?:header|topbar) \{/, "narrow screens must retain the same two-column Git and status layout");
 assert.match(appTemplate, /header-controls:has\(> button\[hidden\]\) \{ display:none; \}/, "hidden debug controls must not reserve an empty toolbar row");
-assertSkillMatch(/project_name:.*当前会话所属项目名称.*不得猜测/, "the snapshot contract must keep project name provenance explicit");
+assertTaskViewMatch(/项目名、项目根目录及已启用的项目 MCP 必须由编排者明确提供.*不得猜测名称/, "the snapshot contract must keep project metadata provenance explicit");
 assert.doesNotMatch(appTemplate, /data-sc-field="project_name"/, "project names must stay out of the rendered fields");
 assert.doesNotMatch(appTemplate, /data-sc-agent-name|sc-task-view__agent-name/, "subagent names must not render in role cards");
 assert.match(appTemplate, /data-sc-play-animation[^>]*\bhidden\b/, "animation replay is a hidden debug control by default");
@@ -326,7 +332,7 @@ assert.equal(activity(repairInput),"qa","a bound test-asset repair may run witho
 for(const mutate of [v=>{v.handoffs=[];},v=>{v.handoffs[0].reference_version="old";},v=>{v.role_details.cr.blocker_type="bug";}]){const value=structuredClone(repairInput);mutate(value);assert.throws(()=>activity(value),/QA can run only when selected CR has passed/,"invalid repair authority must reject the snapshot");}
 assert.throws(()=>activity({state:"dev_in_progress",work_unit:{roles:["cr","dev"]},role_details:{cr:{status:"pending"},dev:{status:"running"}}}),/preceding role cr/,"an explicit pending predecessor cannot be skipped");
 for(const [state,label] of [["passed","任务完成"],["qa_success","任务完成"],["skipped","已跳过"]]){assert.equal(featureStatus(state),"功能开发 · "+label);assert.throws(()=>resolveActiveRole({state,work_unit:{roles:selectedRoles},role_details:validDetails},selectedRoles),/cannot retain a running role/,"terminal state cannot suppress stale running activity");}
-assertSkillMatch(/CR 未通过时 QA 保持 .pending.*独立测试资产限定返修可启动/,"only scoped asset repair may precede CR approval");
+assertSkillMatch(/CR 未通过时 QA 保持 pending.*CR 限定的独立测试资产/,"only scoped asset repair may precede CR approval");
 for (const [state, label, tone] of [["paused", "已暂停", "waiting"], ["waiting", "等待中", "waiting"], ["failed", "失败", "danger"], ["cancelled", "已取消", "pending"], ["canceled", "已取消", "pending"], ["complete", "任务完成", "passed"], ["done", "任务完成", "passed"], ["successful", "任务完成", "passed"]]) {
   assert.equal(featureStatus(state), "功能开发 · "+label, `${state} must display its supported global state label`);
   assert.equal(stateClass(state), `sc-task-view__state--${tone}`, `${state} must use its supported global state tone`);
@@ -477,11 +483,11 @@ assert.doesNotMatch(appTemplate, /skills\.length\?skills:\[null\]/, "missing sub
 assert.match(appTemplate, /return value\.map\(input=>/, "every subskill record is rendered in supplied order");
 assert.doesNotMatch(appTemplate, /const skills=new Map\(\)/, "subskill records are not merged by name");
 assert.doesNotMatch(appTemplate, /data-sc-field="resume_state"|data-sc-state-reference|复验入口/, "minimal UI must not render the state machine or resume_state");
-assertTaskViewMatch(/状态机、复验字段和 `resume_state` 不进入视图/, "task view contract must keep the state machine and resume_state out of the UI");
-assertSkillDoesNotMatch(/needs_revalidation` 时必须展示 `resume_state`/, "skill must not require resume_state rendering");
-assertSkillMatch(/handoffs: \[\].*权威交接记录/, "the snapshot contract must keep handoffs authoritative");
-assertTaskViewMatch(/完整交接记录.*不作为独立面板展示/, "full handoff records must remain outside the minimal view");
-assertSkillDoesNotMatch(/handoffs: \[\].*每条均展示|handoffs?.*(session log|Session log|逐条展示其自身)/, "skill must not require handoff or session-log rendering");
+assertTaskViewMatch(/视图不读取本机配置.*也不渲染状态机、resume_state/, "task view contract must keep the state machine and resume_state out of the UI");
+assertSkillDoesNotMatch(/视图必须展示.*resume_state/, "skill must not require resume_state rendering");
+assertTaskViewMatch(/handoffs 仅作为权威交接记录/, "the snapshot contract must keep handoffs authoritative");
+assertTaskViewMatch(/也不渲染.*完整交接记录/, "full handoff records must remain outside the minimal view");
+assertSkillDoesNotMatch(/handoffs?.*(session log|Session log|逐条展示其自身)/, "skill must not require handoff or session-log rendering");
 assert.match(appTemplate, /if \(index\) \{ const connector=document\.createElement\("span"\);.*dataset\.scConnectorFrom=selectedRoles\[index-1\]; connector\.dataset\.scConnectorTo=role/s, "decorative connectors must connect roles only, without an arrow from task context");
 assert.match(appTemplate, /\.sc-task-view__workspace \{ display:grid; grid-template-columns:minmax\(0,1fr\) minmax\(0,3fr\);/, "desktop workspace must place a quarter-width role lane left of its detail preview");
 assert.match(appTemplate, /data-sc-workspace>[\s\S]*?data-sc-roles[\s\S]*?data-sc-role-preview/, "the role lane must precede the right-side detail preview");
@@ -638,7 +644,7 @@ assert.doesNotMatch(appTemplate, /sc-task-view__preview-link::after/, "the horiz
 assert.match(appTemplate, /link\.hidden=pendingHover\|\|link\.closest\("\[data-sc-role\]"\)\.dataset\.scRole!==role/, "all ownership links must hide with a pending hover and otherwise follow the current preview owner");
 assert.doesNotMatch(appTemplate, /details\[data-sc-role\]:hover \{[^}]*transform:/, "role hover must not move its hit target");
 assert.match(appTemplate, /@keyframes sc-preview-reveal \{ from \{ opacity:0; \} to \{ opacity:1; \} \}/, "preview switching must fade without moving its content");
-assertSkillMatch(/handoff_id/, "the snapshot contract must document stable optional handoff identity");
+assertWorkflowMatch(/同一交接从 pending 变为 accepted 时保留 handoff_id/, "the workflow protocol must retain stable handoff identity");
 
 for (const tone of ["pending", "active", "completed", "passed", "danger", "waiting", "revision"]) assert.match(appTemplate, new RegExp(`sc-task-view__state--${tone} \\{[^}]*color:`), `${tone} must define a semantic status color`);
 assert.doesNotMatch(appTemplate, /state--unknown|--unknown|sc-task-view__empty/, "unknown or missing values must not receive placeholder styling");

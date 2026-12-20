@@ -6,12 +6,12 @@ const vm = require("node:vm");
 const validateSnapshot = require("./snapshot-validator");
 
 async function main() {
-  const skillPath = path.join(__dirname, "..", "SKILL.md");
-  const skill = fs.readFileSync(skillPath, "utf8");
+  const taskViewPath = path.join(__dirname, "..", "TASK-VIEW.md");
+  const taskView = fs.readFileSync(taskViewPath, "utf8");
   const helperPath = path.join(__dirname, "snapshot-update.js");
   const helperSource = fs.readFileSync(helperPath, "utf8");
-  assert.match(skill, /snapshot-update\.js/);
-  assert.doesNotMatch(skill, /\{\} 仅恢复服务端|fallbackDirectory|existingTelemetry\.request_samples/);
+  assert.match(taskView, /snapshot-update\.js/);
+  assert.doesNotMatch(taskView, /\{\} 仅恢复服务端|fallbackDirectory|existingTelemetry\.request_samples/);
 
   const saved = new Map(), calls = [], gitCalls = [], telemetryCalls = [], output = [];
   let mode = "ok", gitMode = "ok", telemetryMode = "ok", branch = "codex/snapshot-update-test";

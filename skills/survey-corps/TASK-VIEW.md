@@ -1,22 +1,83 @@
 # SC 任务视图
 
-任务视图的渲染实现位于 [sc-task-view.js](mcp-app/assets/sc-task-view.js)，宿主消息桥位于 [sc-task-view-host.js](mcp-app/assets/sc-task-view-host.js)。[sc-task-view.html](mcp-app/assets/sc-task-view.html) 只保留页面结构、CSS、响应式布局及动效样式。[task-view-template.js](mcp-app/task-view-template.js) 将渲染和宿主 JS 嵌入模板，供 [server.js](mcp-app/server.js) 返回 MCP App resource，宿主无需加载相对脚本 URL。状态栏始终显示“工作模式 · 阶段”。缺少或不支持 `work_unit.task_type` 时拒绝快照。每个选中角色都必须在快照中有详情对象和合法 `status`。可选字段缺失时隐藏对应展示；已提供字段类型或结构非法、工具调用报错或快照无效时，显示错误并隐藏整个旧视图，不推断数据、不使用默认回退、不恢复旧快照或生成替代内容。未结束任务的详情只在角色被悬停、聚焦或点选时显示；点选可固定预览，再次点选该角色可解除固定，角色卡不会因活动状态自动展开。用户选择的展开状态仅在同一视图且角色仍存在时保留。遥测只读取当前快照，不读取浏览器在线状态或上次渲染缓存。文件活动只接受系统绝对路径；指定 `project_root` 后，根目录外的绝对操作路径会被拒绝。系统语言只接受明确支持的 `zh-CN`、`zh-Hans-CN`、`en`、`en-US` 和 `en-GB`。调整展示行为时直接修改 JS 并运行对应回归检查。
+本文件说明显式启动 sc 时如何提交任务快照。任务状态和角色执行协议以 [SKILL.md](SKILL.md) 及 [WORKFLOW-PROTOCOL.md](WORKFLOW-PROTOCOL.md) 为准；字段结构以 [snapshot.schema.json](mcp-app/snapshot.schema.json) 为准，阶段转换以 [workflow-state-machine.js](mcp-app/workflow-state-machine.js) 为准。
+
+## 快照更新
+
+首次构建快照前读取操作系统显示语言（Windows: (Get-UICulture).Name）；只接受 zh-CN、zh-Hans-CN、en、en-US、en-GB。无法读取或不受支持时停止。标题、摘要、风险等生成正文使用该语言；固定文案、代码、路径及证据原文保持原样。
+
+每次调用提交完整的当前权威快照。摘要只写结论，证据只写定位；不复制源码、日志或历史快照。仅输出工具返回的 result.content 文本，不输出完整快照或 result。工具报错、未返回完整快照或工作单元/基线不匹配时停止交接。
+
+每个 functions.exec 会话从当前已加载的同版本 Skill 目录读取 mcp-app/snapshot-update.js 和 snapshot-validator.js，目录必须明确由该 Skill 的位置给出，不从工作单元或其他路径推测。把 helper 源码保存到 store("sc-update")，验证器加载后传给 helper；在同一次会话只读一次。所有调用串行；同一编排动作的变更可合并，角色启动、交接或实际文件切换不得与其他动作合并。
+
+```javascript
+const helperDirectory = "<当前已加载的 survey-corps Skill 所在 mcp-app 绝对路径>";
+const source = await tools.exec_command({ cmd: "Get-Content -Raw -Encoding UTF8 .\\snapshot-update.js", workdir: helperDirectory, login: false, max_output_tokens: 8192 });
+if (source.exit_code !== 0) throw new Error("无法读取当前 Skill 的 snapshot-update.js；停止更新。");
+const validatorSource = await tools.exec_command({ cmd: "Get-Content -Raw -Encoding UTF8 .\\snapshot-validator.js", workdir: helperDirectory, login: false, max_output_tokens: 32768 });
+if (validatorSource.exit_code !== 0) throw new Error("无法读取当前快照校验器；停止更新。");
+eval(validatorSource.output);
+const validateSnapshot = globalThis.SurveyCorpsSnapshotValidator;
+if (typeof validateSnapshot !== "function") throw new Error("当前快照校验器不可用；停止更新。");
+store("sc-update", source.output);
+store("sc-telemetry-workdir", helperDirectory);
+const update = eval(load("sc-update"));
+await update("sc-task-view:<work_unit_id>", change, completeAuthoritativeSnapshot, validateSnapshot);
+```
+
+helper 仅从明确提供的绝对 work_unit.project_root 读取 Git；未提供时保留调用方给出的 work_unit.git。遥测仅从同版本 Skill 的采集器获取当前主会话的同一条观测，不主动联网、不复用旧快照值、不输出 turn/request ID、原始日志或请求内容。缺少数据或采集失败时遵循 helper 的停止规则。
+
+## 快照最小结构
+
+下例展示首个、待处理需求工作单元的最小有效快照；结构以 schema 为准，运行时状态约束以状态机为准：
+
+```yaml
+view_id: "sc-task-view:unit-1"
+state: planned
+work_unit:
+  work_unit_id: unit-1
+  target: 确认需求范围
+  task_type: 需求澄清
+  roles: [req]
+  reference_version: req-v1
+role_details:
+  req:
+    status: pending
+```
+
+work_unit.roles 只包含本轮实际角色。每个已选角色都必须在 role_details 中有详情和合法状态：pending、running、passed、blocked、needs_user_confirm。不要沿用旧工作单元的角色链。state 由编排者显式维护，不能从 handoffs 推导；handoffs 仅作为权威交接记录，不作为角色状态或独立面板展示。暂停、等待、阻断和结束快照都要停止运行角色；首次恢复暂停或补材料需提供 resume_state，基线失效进入 needs_revalidation 并从最早失效阶段复验。
+
+work_unit 的必填字段只有 work_unit_id、target、task_type、roles 和 reference_version。其他项目元数据、范围、总结、验收、风险、证据、计时和遥测仅在当前结论需要时填写；不为字段完整度增加空值。work_unit.summary 与 execution_finished=true 只用于记录本轮收尾，不代表工作流通过；恢复前清除该标记。
+
+项目名、项目根目录及已启用的项目 MCP 必须由编排者明确提供；不得猜测名称、搜索本机配置或填写未验证的工具。project_mcps 仅列当前项目已初始化且本会话可用的 MCP 名称。若明确提供 project_root，它必须是本地绝对路径；Git、遥测目录或操作文件路径不符合 helper/schema 约束时停止快照更新。
+
+### 操作文件
+
+只有真实操作文件切换才记录 role_details.<role>.file_activity={previous?,current,next?}。路径必须是本地绝对路径；拒绝 UNC、URL、控制字符和 .. 段。明确了 project_root 后，根目录外的文件会被拒绝。subagent 在开始或切换前通过协作消息报告；完成后清除 current，next 只填已确定路径。不扫描文件时间或从摘要推断。
+
+### 计时与遥测
+
+只认角色自身显式 status=running 的时段；服务端累计每个角色用时及其并集作为任务用时，视图不计时或推算。等待、暂停、全局阻断及结束会停止计时；首次快照可提供实测基线，后续值不覆盖服务端记录。
+
+采集器只采用最近 60 分钟内的当前主会话观测；压缩、过期或缺少观测时不保留上次遥测字段。最多记录 10 项请求完成观测 {observed_at_ms,retried}；无生命周期证据不推断成功。服务端只在内存保留最多 128 个 view，重启后重新建立基线。
 
 ## 实现定位
 
+渲染位于 [sc-task-view.js](mcp-app/assets/sc-task-view.js)，宿主消息桥位于 [sc-task-view-host.js](mcp-app/assets/sc-task-view-host.js)；HTML 只保留结构和样式。[task-view-template.js](mcp-app/task-view-template.js) 将资源嵌入模板，由 server.js 返回 MCP App。错误和字段可选性以 schema、状态机和 [任务视图测试](mcp-app/test-ui-contract.js) 为准。
+
 | 展示能力 | JS 入口 | 回归检查（mcp-app 下） |
 | --- | --- | --- |
-| MCP App 初始化、结果接收与错误显隐 | `sc-task-view-host.js` | `test-app-bridge-contract.js`、`test-cr-contract.js` |
-| 本地化、工作模式和阶段文案 | `resolveLocale`、`taskStatus`、`modeStage` | `test-role-phase.js`、`test-role-phase-behavior.js`、`test-ui-contract.js` |
-| 活动角色、角色顺序、展开与焦点 | `resolveActiveRole`、`renderRoles`、`enforceSingleOpen` | `test-ui-contract.js`、`test-ui-behavior.js` |
-| 详情、结束总结和键盘选择 | `isExecutionFinished`、`taskSummaryNode`、`bindRolePreview` | `test-task-conclusion.js`、`test-ui-behavior.js`、`test-pointer-exit-behavior.js` |
-| 耗时、Git、项目 MCP 和遥测 | `renderTaskMetrics`、`renderGitInfo`、`renderProjectMcps`、`renderTaskTelemetry` | `test-elapsed-visibility.js`、`test-ui-contract.js`、`test-ui-behavior.js` |
-| 操作文件、交接标签和动效 | `observeFileActivity`、`handoffFiles`、`observeHandoff`、`renderWorkflowMotion`、`roleEmoji` | `test-handoff-motion.js`、`test-handoff-motion-behavior.js`、`test-motion-contract.js` |
+| MCP App 初始化、结果接收与错误显隐 | sc-task-view-host.js | test-app-bridge-contract.js、test-cr-contract.js |
+| 本地化、工作模式和阶段文案 | resolveLocale、taskStatus、modeStage | test-role-phase.js、test-role-phase-behavior.js、test-ui-contract.js |
+| 活动角色、角色顺序、展开与焦点 | resolveActiveRole、renderRoles、enforceSingleOpen | test-ui-contract.js、test-ui-behavior.js |
+| 详情、结束总结和键盘选择 | isExecutionFinished、taskSummaryNode、bindRolePreview | test-task-conclusion.js、test-ui-behavior.js、test-pointer-exit-behavior.js |
+| 耗时、Git、项目 MCP 和遥测 | renderTaskMetrics、renderGitInfo、renderProjectMcps、renderTaskTelemetry | test-elapsed-visibility.js、test-ui-contract.js、test-ui-behavior.js |
+| 操作文件、交接标签和动效 | observeFileActivity、handoffFiles、observeHandoff、renderWorkflowMotion、roleEmoji | test-handoff-motion.js、test-handoff-motion-behavior.js、test-motion-contract.js |
 
 ## 职责边界
 
-视图只从输入快照派生界面，不授予角色权限，不改写权威状态、交接、计时或完成门禁。协议、字段来源及快照更新时机由 [SKILL.md](SKILL.md) 约束，结构校验由 [snapshot.schema.json](mcp-app/snapshot.schema.json) 定义。生成标题和摘要的语言属于编排者的数据责任，固定界面文案由 JS 本地化。
+视图只从快照派生界面，不授予角色权限，也不改变状态、交接、计时或完成门禁。缺少可选字段时隐藏相应展示；字段非法、快照无效或工具报错时显示错误并隐藏整个旧视图，不推断、不回退或恢复旧数据。
 
-视图不猜测或读取本机项目配置，也不采集文件活动、Git 或会话日志。快照文本通过 `textContent` 输出。状态机、复验字段和 `resume_state` 不进入视图，逻辑 ID、项目名和完整交接记录也不作为独立面板展示。显示字段由 JS 显式选取，不遍历快照生成界面。
+视图不读取本机配置，不采集文件活动、Git 或会话日志，也不渲染状态机、resume_state、逻辑 ID、项目名或完整交接记录。快照文本使用 textContent。宿主打开面板和实际视觉兼容性须在对应客户端验证。
 
-插件注册步骤见仓库根目录的 [README.md](../../README.md#任务视图插件的注册与更新)，宿主入口和唯一 MCP App 渲染通道由 [SKILL.md](SKILL.md) 说明。宿主的面板打开行为与实际视觉兼容性需要在对应客户端验证，页面 JS 无法控制宿主授权或强制展开面板。
+插件注册见根目录 [README.md](../../README.md#任务视图插件的注册与更新)。
