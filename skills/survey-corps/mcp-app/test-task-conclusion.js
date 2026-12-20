@@ -13,8 +13,8 @@ assert.equal(schema.properties.work_unit.properties.execution_finished.type, "bo
 
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const context = { window: { addEventListener() {}, removeEventListener() {} } };
-vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.conclusionUnits={isExecutionFinished,previewRoleFor,renderRootMetadata,taskSummaryNode,copyByLocale,stateText};})();"), context, { timeout: 1000 });
-const { isExecutionFinished, previewRoleFor, renderRootMetadata, taskSummaryNode, copyByLocale, stateText } = context.window.conclusionUnits;
+vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.conclusionUnits={isExecutionFinished,previewRoleFor,renderRootMetadata,taskSummaryNode,copyByLocale};})();"), context, { timeout: 1000 });
+const { isExecutionFinished, previewRoleFor, renderRootMetadata, taskSummaryNode, copyByLocale } = context.window.conclusionUnits;
 const zh = copyByLocale["zh-CN"];
 
 for (const state of ["completed", "complete", "done", "success", "successful", "succeeded", "passed", "qa_passed", "qa_success", "workflow_ready", "failed", "cancelled", "canceled", "skipped", " QA-PASSED "]) {
@@ -34,7 +34,6 @@ const previewRoot = {
   __scRoleDetails: { dev: { status: "passed" }, cr: { status: "blocked" }, qa: { status: "pending" }, req: { status: "passed" } },
   __scHoveredRole: "dev",
   __scFocusedRole: "cr",
-  __scResolvedActiveRole: "dev",
   querySelector: () => ({ contains: () => false })
 };
 assert.equal(previewRoleFor(previewRoot), null, "ended tasks default to the summary despite hover or focus");
@@ -59,29 +58,18 @@ function selectionNode(tagName) {
 context.document = { createElement: selectionNode };
 const selection = selectionNode("dd"), summaryRoot = { querySelector: () => selection };
 renderRootMetadata(summaryRoot, { summary: "保留作者原文", verified_scope: ["已检查返回值"], unverified_scope: ["未运行远端环境"], risks: ["保留已知限制"] }, [], zh);
-summaryRoot.__scConclusionFallback = zh.conclusion(stateText("failed", "zh-CN"));
 let summary = taskSummaryNode(summaryRoot, zh);
-assert.equal(summary.children[1].textContent, "结果保留作者原文", "authored summaries take precedence over status fallbacks");
+assert.equal(summary.children[1].textContent, "结果保留作者原文", "authored summaries render directly from the snapshot");
 assert.equal(summary.children[2].textContent, "已验证已检查返回值");
 assert.equal(summary.children[3].textContent, "注意事项未验证：未运行远端环境风险：保留已知限制");
 
-for (const [state, fallback, expected] of [
-  ["completed", zh.conclusion, "工作流结论：任务完成"],
-  ["failed", zh.conclusion, "工作流结论：失败"],
-  ["cancelled", zh.conclusion, "工作流结论：已取消"],
-  ["cr_blocked", zh.incomplete, "本轮执行已结束：审查阻断，工作流未完成"],
-  ["qa_failed", zh.incomplete, "本轮执行已结束：测试失败，工作流未完成"]
-]) {
+for (const state of ["completed", "failed", "cancelled", "cr_blocked", "qa_failed"]) {
   renderRootMetadata(summaryRoot, {}, [], zh);
-  summaryRoot.__scConclusionFallback = fallback(stateText(state, "zh-CN"));
   summary = taskSummaryNode(summaryRoot, zh);
-  assert.equal(summary.textContent, "任务总结结果" + expected, "fallback retains the actual status without inventing evidence: " + state);
-  assert.equal(summary.children.length, 2, "empty verified and notes groups must be absent");
+  assert.equal(summary, null, "missing summary must not synthesize a conclusion from status: " + state);
 }
 renderRootMetadata(summaryRoot, {}, [], zh);
-summaryRoot.__scConclusionFallback = "";
 summary = taskSummaryNode(summaryRoot, zh);
-assert.equal(summary.textContent, "任务总结", "missing summary and fallback must not invent success, verification or risk conclusions");
-assert.equal(summary.children.length, 1, "empty groups must not render placeholders");
+assert.equal(summary, null, "missing summary must leave the summary region empty");
 
 console.log("Task conclusion behavior contract passed.");

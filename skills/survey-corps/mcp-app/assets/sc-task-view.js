@@ -1,23 +1,22 @@
     "use strict";
     (() => {
+      const { absoluteFilePath, filePath, resolveActivity, validateWorkUnit }=globalThis.SurveyCorpsWorkflowPolicy;
       const copyByLocale={
         "zh-CN":{
           view:"SC 任务流程",gitInfo:"Git 信息",projectMcp:"项目 MCP",playAnimation:"播放动画",
           playAnimationLabel:"播放任务视图动画",workflow:"SC 到 QA 的主工作流程",taskType:"任务类型",
           roles:"参与角色",roleReason:"选择原因",taskElapsed:"累计耗时",taskDetails:"任务信息",currentFile:"当前操作文件",
           contextRange:(input,window)=>`上下文用量 · ${input} / ${window} 个 token`,
-          deviceOffline:"当前设备离线",connectionDown:"已确认连接断开",
+          connectionDown:"已确认连接断开",
           requestAria:(state,retried,count)=>count<10?"过去 60 分钟内已观测 "+count+"/10 次完整请求，样本不足":
             "过去 60 分钟内最近 10 次已结束请求中，"+retried+" 次发生重试（"+
               (state==="green"?"低":state==="yellow"?"中":"高")+"）",
-          roleElapsed:"耗时 ",rolesEmpty:"尚未选择",unknownStatus:"未知状态",missingStatus:"状态未提供",
+          roleElapsed:"耗时 ",
           detailShortcut:"按 → 键进入右侧详情",summary:"摘要",evidence:"必要证据",risks:"风险",
           taskSummary:"任务总结",result:"结果",verified:"已验证",notes:"注意事项",
           unverifiedNote:text=>`未验证：${text}`,riskNote:text=>`风险：${text}`,
-          roleSequence:labels=>labels.length?`${labels.join("、")} 顺序任务`:"角色顺序",
+          roleSequence:labels=>`${labels.join("、")} 顺序任务`,
           handoffFiles:(from,to)=>`${from} → ${to} 交接文件`,
-          conclusion:state=>`工作流结论：${state}`,
-          incomplete:state=>`本轮执行已结束：${state}，工作流未完成`,
           timeUnits:["毫秒","秒","分","小时","天"]
         },
         en:{
@@ -25,39 +24,32 @@
           playAnimationLabel:"Play task view animation",workflow:"SC to QA workflow",taskType:"Task type",
           roles:"Roles",roleReason:"Selection reason",taskElapsed:"Total elapsed",taskDetails:"Task details",currentFile:"Current file",
           contextRange:(input,window)=>`Context usage · ${input} / ${window} tokens`,
-          deviceOffline:"Device is offline",connectionDown:"Connection confirmed down",
+          connectionDown:"Connection confirmed down",
           requestAria:(state,retried,count)=>count<10?"Past 60 minutes: "+count+"/10 completed request samples; insufficient data":
             "Past 60 minutes, last 10 completed requests: "+retried+"/10 retried, "+
               (state==="green"?"low":state==="yellow"?"medium":"high")+" retry rate",
-          roleElapsed:"Elapsed ",rolesEmpty:"None selected",unknownStatus:"Unknown status",missingStatus:"Status unavailable",
+          roleElapsed:"Elapsed ",
           detailShortcut:"Press the Right Arrow key to enter details",summary:"Summary",evidence:"Required evidence",risks:"Risks",
           taskSummary:"Task summary",result:"Result",verified:"Verified",notes:"Notes",
           unverifiedNote:text=>`Unverified: ${text}`,riskNote:text=>`Risk: ${text}`,
-          roleSequence:labels=>labels.length?`Role order: ${labels.join(", ")}`:"Role order",
+          roleSequence:labels=>`Role order: ${labels.join(", ")}`,
           handoffFiles:(from,to)=>`${from} → ${to} handoff files`,
-          conclusion:state=>`Workflow outcome: ${state}`,
-          incomplete:state=>`Execution ended with status “${state}”. The workflow is incomplete.`,
           timeUnits:[" ms"," s"," min"," h"," d"]
         }
       };
+      const supportedLocales={"zh-CN":"zh-CN","zh-Hans-CN":"zh-CN",en:"en","en-US":"en","en-GB":"en"};
       function supportedLocale(value) {
         if (typeof value!=="string"||!value.trim()) return;
         try {
-          const {language}=new Intl.Locale(value.trim());
-          if (language==="zh") return "zh-CN";
-          if (language==="en") return "en";
-        } catch (error) {
-          if (!(error instanceof RangeError)) throw error;
+          const locale=new Intl.Locale(value.trim()).toString();
+          return Object.hasOwn(supportedLocales,locale)?supportedLocales[locale]:undefined;
         }
+        catch (error) { if (!(error instanceof RangeError)) throw error; }
       }
-      function resolveLocale(systemLocale,preferences=globalThis.navigator) {
+      function resolveLocale(systemLocale) {
         const system=supportedLocale(systemLocale);
-        if (system) return system;
-        for (const locale of [...(preferences?.languages??[]),preferences?.language]) {
-          const supported=supportedLocale(locale);
-          if (supported) return supported;
-        }
-        return "en";
+        if (!system) throw new RangeError("Task view requires a supported system locale");
+        return system;
       }
       function localizeView(root,view,locale,copy) {
         root.lang=locale;
@@ -84,13 +76,24 @@
       const roles=["req","dev","cr","qa"],roleLabels={req:"REQ",dev:"DEV",cr:"CR",qa:"QA"};
       const finishedStatuses=new Set(["completed","complete","done","success","successful","succeeded","passed","qa_passed","qa_success","workflow_ready","failed","cancelled","canceled","skipped"]);
       const stoppedStates=new Set(["needs_user_confirm","paused","waiting","blocked",...finishedStatuses]);
-      const asObject=value=>value&&typeof value==="object"&&!Array.isArray(value)?value:{};
-      const missing=value=>value===undefined||value===null||value==="";
-      const asList=value=>Array.isArray(value)?value:missing(value)?[]:[value];
-      const safeText=value=>missing(value)?"":typeof value==="object"?JSON.stringify(value):String(value);
+      const asObject=value=>{
+        if (!value||typeof value!=="object"||Array.isArray(value)) throw new TypeError("Task view values must be objects");
+        return value;
+      };
+      const asList=value=>{
+        if (typeof value==="string") return [value];
+        if (Array.isArray(value)) return value;
+        throw new TypeError("Task view list values must be strings or string arrays");
+      };
+      const safeText=value=>{
+        if (typeof value!=="string") throw new TypeError("Task view text values must be strings");
+        return value;
+      };
       const labelIndex=locale=>locale==="zh-CN"?0:1;
-      const stateText=(value,locale)=>typeof value==="string"&&Object.hasOwn(taskStates,value)?taskStates[value][labelIndex(locale)]:copyByLocale[locale].unknownStatus;
-      const stateClass=value=>`sc-task-view__state--${typeof value==="string"&&Object.hasOwn(taskStates,value)?taskStates[value][2]:"unknown"}`;
+      const stateClass=value=>{
+        if (typeof value!=="string"||!Object.hasOwn(taskStates,value)) throw new TypeError("Task view requires a supported task state");
+        return `sc-task-view__state--${taskStates[value][2]}`;
+      };
       const normalizedStatus=value=>safeText(value).trim().toLowerCase().replace(/[ -]+/g,"_");
       const roleStates={
         pending:["待开始","Pending","pending"],running:["进行中","In progress","active"],
@@ -102,10 +105,13 @@
           const labels=roleStates[value];
           return {label:labels[labelIndex(locale)],tone:labels[2]};
         }
-        const copy=copyByLocale[locale];
-        return {label:missing(value)?copy.missingStatus:copy.unknownStatus,tone:"unknown"};
+        throw new TypeError("Task view requires a supported role status");
       }
-      const optionalText=value=>typeof value==="string"?value.trim():"";
+      const optionalText=value=>{
+        if (value===undefined) return undefined;
+        if (typeof value!=="string") throw new TypeError("Task view text values must be strings");
+        return value.trim();
+      };
       const taskModes={
         "需求澄清":{name:["需求澄清","Requirements clarification"]},
         "功能开发":{name:["功能开发","Feature development"],implementation:["开发中","In development"]},
@@ -115,37 +121,74 @@
         "优化":{name:["优化","Optimization"],implementation:["优化实施中","Implementing optimization"]}
       };
       function modeStage(input,mode,selectedRoles,activeRole) {
-        const details=asObject(input.role_details),state=input.state;
-        if (["cr_blocked","qa_failed","qa_conditional"].includes(state)&&activeRole) return ["返修中","Reworking"];
+        const details=input.role_details,state=input.state;
         if (state==="confirmed") return ["待开始","Pending"];
         if (state==="planned") {
           if (mode===taskModes["需求澄清"]&&selectedRoles.includes("req")) {
-            if (asObject(details.req).status==="passed") return qaPassedState;
+            if (details.req.status==="passed") return qaPassedState;
             if (activeRole==="req") return ["澄清中","Clarifying"];
           }
           return ["待开始","Pending"];
         }
-        if (state==="dev_in_progress") return mode.implementation;
+        if (state==="dev_in_progress") {
+          if (!mode.implementation) throw new TypeError("Task view task_type has no implementation stage");
+          return mode.implementation;
+        }
         if (state==="ready_for_cr") {
           if (mode===taskModes["优化"]&&selectedRoles.includes("dev")) {
-            const implementationStatus=asObject(details.dev).status;
+            const implementationStatus=details.dev.status;
             if (implementationStatus==="pending") return ["优化建项中","Defining optimization"];
             if (implementationStatus==="passed") return ["优化复审中","Reviewing optimization"];
+            throw new TypeError("Task view optimization review requires DEV pending or passed");
           }
           return ["审查中","Reviewing"];
         }
         if (state==="ready_for_qa") return ["测试中","Testing"];
+        if (["cr_blocked","qa_failed","qa_conditional"].includes(state)) {
+          if (activeRole===null) return taskStates[state];
+          if (activeRole==="dev"||(state==="cr_blocked"&&activeRole==="qa")) return ["返修中","Reworking"];
+          throw new TypeError("Task view requires a valid repair role");
+        }
+        if (Object.hasOwn(taskStates,state)) return taskStates[state];
+        throw new TypeError("Task view requires a supported task state");
       }
       function taskStatus(input,locale,selectedRoles,activeRole) {
-        const type=optionalText(asObject(input.work_unit).task_type);
-        const mode=Object.hasOwn(taskModes,type)?taskModes[type]:null;
-        const stage=mode&&modeStage(input,mode,selectedRoles,activeRole);
-        const phase=stage?stage[labelIndex(locale)]:stateText(input.state,locale);
-        return {label:mode?`${mode.name[labelIndex(locale)]} · ${phase}`:phase,phase,mode:!!mode};
+        const type=asObject(input.work_unit).task_type;
+        if (typeof type!=="string"||!Object.hasOwn(taskModes,type)) throw new TypeError("Task view requires a supported task_type");
+        const mode=taskModes[type],index=labelIndex(locale);
+        const phase=modeStage(input,mode,selectedRoles,activeRole)[index];
+        return `${mode.name[index]} · ${phase}`;
       }
       const validMetric=value=>Number.isSafeInteger(value)&&value>=0;
+      function validateSnapshotForView(snapshot) {
+        const validate=globalThis.SurveyCorpsSnapshotValidator;
+        if (!validate(snapshot)) {
+          const error=validate.errors[0];
+          throw new TypeError(`snapshot${error.instancePath} ${error.message}`);
+        }
+        const work=snapshot.work_unit,selectedRoles=validateWorkUnit(work),details=snapshot.role_details;
+        if (!Object.hasOwn(taskStates,snapshot.state)) throw new TypeError("Task view requires a supported task state");
+        const context=work.telemetry?.context;
+        if (context!==undefined&&context.input_tokens>context.window_tokens) throw new TypeError("Task view context input_tokens exceeds window_tokens");
+        if (work.project_root!==undefined) validateProjectRoot(work.project_root);
+        for (const role of roles) {
+          const detail=details?.[role];
+          if (detail===undefined) continue;
+          const activity=detail.file_activity;
+          if (activity!==undefined) for (const field of ["previous","current","next"]) {
+            if (activity[field]!==undefined&&!absoluteFilePath(activity[field])) throw new TypeError(`role_details.${role}.file_activity.${field} must be an absolute local file path`);
+          }
+          if (detail.subskills!==undefined) for (const item of detail.subskills) {
+            if (!subskillNames[role].includes(item.name)||!item.status.trim()) throw new TypeError(`role_details.${role}.subskills contains an invalid record`);
+          }
+        }
+        if (snapshot.handoffs!==undefined) for (const handoff of snapshot.handoffs) {
+          if (handoff.files!==undefined&&handoff.files.some(path=>!filePath(path))) throw new TypeError("Task view handoff.files contains an invalid local file path");
+        }
+        return {selectedRoles,details};
+      }
       function formatElapsed(value,[millisecond,second,minute,hour,day]) {
-        if (!validMetric(value)) return "";
+        if (value===undefined) return "";
         if (value<1000) return `${value}${millisecond}`;
         let seconds=Math.floor(value/1000);
         const days=Math.floor(seconds/86400); seconds%=86400;
@@ -158,35 +201,26 @@
         return `${seconds}${second}`;
       }
       function setElapsed(node,value,copy) {
-        if (!node) return;
-        const valid=validMetric(value);
-        node.textContent=valid?formatElapsed(value,copy.timeUnits):"";
-        node.classList.toggle("sc-task-view__placeholder",!valid);
+        if (!node) return false;
+        if (value!==undefined&&!validMetric(value)) throw new TypeError("Task view elapsed metrics must be non-negative safe integers");
+        node.textContent=formatElapsed(value,copy.timeUnits);
+        return value!==undefined;
       }
       function renderTaskMetrics(root,work,state,copy) {
-        const metrics=asObject(work.metrics);
-        setElapsed(root.querySelector('[data-sc-metric="task-elapsed"]'),metrics.elapsed_ms,copy);
-        const finished=finishedStatuses.has(normalizedStatus(state));
-        root.querySelector('[data-sc-metric="task-elapsed"]').hidden=!finished;
-        root.querySelector('[data-sc-task-elapsed-label]').hidden=!finished;
+        const metrics=work.metrics;
+        const metric=root.querySelector('[data-sc-metric="task-elapsed"]'),label=root.querySelector('[data-sc-task-elapsed-label]');
+        const hasElapsed=setElapsed(metric,metrics?.elapsed_ms,copy);
+        const visible=finishedStatuses.has(normalizedStatus(state))&&hasElapsed;
+        metric.hidden=!visible;
+        label.hidden=!visible;
       }
       const TELEMETRY_WINDOW_MS=3600000;
       const isFreshObservation=(value,now)=>validMetric(value)&&value<=8640000000000000&&
         value<=now&&now-value<=TELEMETRY_WINDOW_MS;
-      const requestStatusByPack=new WeakMap();
-      const refreshRequestStatuses=()=>{
-        const now=Date.now();
-        document.querySelectorAll("[data-sc-request-pack]").forEach(pack=>{
-          const latest=requestStatusByPack.get(pack);
-          if (latest) renderRequestStatus(pack,latest.telemetry,latest.copy,now);
-        });
-      };
-      window.addEventListener("online",refreshRequestStatuses);
-      window.addEventListener("offline",refreshRequestStatuses);
       function renderContextUsage(node,context,locale,copy,now) {
-        const {input_tokens:input,window_tokens:window,observed_at_ms:observed}=asObject(context);
         const track=node.querySelector("[data-sc-usage-track]"),fill=node.querySelector("[data-sc-usage-fill]");
-        if (!isFreshObservation(observed,now)||!validMetric(input)||!validMetric(window)||!window||input>window) {
+        if (context===undefined||!isFreshObservation(context.observed_at_ms,now)) {
+          node.hidden=true;
           fill.style.width="0";
           track.setAttribute("aria-hidden","true");
           track.removeAttribute("role");
@@ -198,6 +232,8 @@
           node.removeAttribute("title");
           return;
         }
+        node.hidden=false;
+        const {input_tokens:input,window_tokens:window}=context;
         const ratio=input/window,number=new Intl.NumberFormat(locale);
         const detail=copy.contextRange(number.format(input),number.format(window));
         const shown=new Intl.NumberFormat(locale,{style:"percent",maximumFractionDigits:1}).format(ratio);
@@ -212,46 +248,57 @@
         node.title=`${detail} (${shown})`;
       }
       function renderRequestStatus(pack,telemetry,copy,now) {
-        const samples=Array.isArray(telemetry?.request_samples)?telemetry.request_samples.filter(sample=>
-          sample&&isFreshObservation(sample.observed_at_ms,now)&&typeof sample.retried==="boolean"
-        ).sort((first,second)=>first.observed_at_ms-second.observed_at_ms).slice(-10):[];
-        const retried=samples.filter(sample=>sample.retried).length,count=samples.length;
-        const legacyEvents=Array.isArray(telemetry?.request_events)?telemetry.request_events:[];
-        const latestSample=samples.at(-1)?.observed_at_ms??-1;
-        const isNewerDisconnect=value=>isFreshObservation(value,now)&&value>latestSample;
-        const freshDisconnect=isNewerDisconnect(telemetry?.final_disconnect_at_ms)||
-          legacyEvents.some(event=>event?.kind==="final_disconnect"&&isNewerDisconnect(event.observed_at_ms));
-        const offline=navigator.onLine===false?copy.deviceOffline:freshDisconnect?copy.connectionDown:"";
+        const icon=pack.querySelector("[data-sc-request-icon]"),title=pack.querySelector("[data-sc-request-title]");
+        const clear=()=>{
+          pack.hidden=true;
+          pack.removeAttribute("title");
+          delete pack.dataset.state;
+          icon.removeAttribute("aria-label");
+          icon.removeAttribute("title");
+          title.textContent="";
+        };
+        if (telemetry===undefined) { clear(); return; }
+        const hasSamples=Object.hasOwn(telemetry,"request_samples");
+        const samples=hasSamples?telemetry.request_samples
+          .filter(sample=>isFreshObservation(sample.observed_at_ms,now))
+          .sort((first,second)=>first.observed_at_ms-second.observed_at_ms):undefined;
+        const retried=samples?.filter(sample=>sample.retried).length;
+        const disconnect=telemetry.final_disconnect_at_ms;
+        const freshDisconnect=disconnect!==undefined&&isFreshObservation(disconnect,now)&&
+          (!samples?.length||disconnect>samples.at(-1).observed_at_ms);
+        const offline=freshDisconnect?copy.connectionDown:"";
+        if (!offline&&samples===undefined) { clear(); return; }
+        const count=samples?.length;
+        pack.hidden=!offline&&!count;
+        if (pack.hidden) { clear(); return; }
         const state=offline?"offline":count<10?"unknown":retried<=3?"green":retried<=7?"yellow":"red";
         const aria=offline||copy.requestAria(state,retried,count);
         pack.dataset.state=state;
-        const icon=pack.querySelector("[data-sc-request-icon]"),title=pack.querySelector("[data-sc-request-title]");
         icon.setAttribute("aria-label",aria);
         icon.setAttribute("title",aria);
         title.textContent=aria;
         pack.title=aria;
       }
       function renderTaskTelemetry(root,work,locale,copy) {
-        const telemetry=work.telemetry,visible=telemetry!==null&&typeof telemetry==="object"&&!Array.isArray(telemetry);
+        const telemetry=work.telemetry,now=Date.now();
         const container=root.querySelector("[data-sc-telemetry]"),context=root.querySelector("[data-sc-context-usage]"),pack=root.querySelector("[data-sc-request-pack]");
-        container.hidden=!visible;
-        if (visible) {
-          const now=Date.now();
-          renderContextUsage(context,telemetry.context,locale,copy,now);
-          requestStatusByPack.set(pack,{telemetry,copy});
-          renderRequestStatus(pack,telemetry,copy,now);
-        } else {
-          requestStatusByPack.delete(pack);
-        }
+        renderContextUsage(context,telemetry===undefined?undefined:telemetry.context,locale,copy,now);
+        renderRequestStatus(pack,telemetry,copy,now);
+        container.hidden=context.hidden&&pack.hidden;
       }
       function isExecutionFinished(work,state,selected,details) {
-        return (finishedStatuses.has(normalizedStatus(state))||asObject(work).execution_finished===true)&&
-          !selected.some(role=>asObject(details[role]).status==="running");
+        return (finishedStatuses.has(normalizedStatus(state))||work.execution_finished===true)&&
+          !selected.some(role=>details[role].status==="running");
       }
-      const projectMcpName=value=>{ const name=optionalText(value).toLowerCase(); return /^[a-z][a-z0-9._-]{0,63}$/.test(name)?name:""; };
+      const projectMcpName=value=>{
+        if (typeof value!=="string") throw new TypeError("Task view project MCP names must be strings");
+        const name=value;
+        if (!/^[a-z][a-z0-9._-]{0,63}$/i.test(name)) throw new TypeError("Task view project MCP name is invalid");
+        return name;
+      };
       function renderGitInfo(root,work) {
-        const git=asObject(work.git),node=root.querySelector("[data-sc-git]");
-        const parts=[optionalText(git.repository),optionalText(git.branch)].filter(Boolean);
+        const git=work.git,node=root.querySelector("[data-sc-git]");
+        const parts=git===undefined?[]:[git.repository,git.branch].filter(value=>value!==undefined).map(value=>optionalText(value)).filter(value=>value.length>0);
         node.hidden=!parts.length;
         node.textContent=parts.join(" · ");
       }
@@ -262,10 +309,10 @@
       }
       const listItems=values=>values.map(text=>textElement("li",text));
       function renderProjectMcps(root,work) {
-        const mcps=[...new Set(asList(work.project_mcps).map(projectMcpName).filter(Boolean))];
+        const mcps=Object.hasOwn(work,"project_mcps")?work.project_mcps.map(projectMcpName):undefined;
         const section=root.querySelector("[data-sc-project-mcps]"),count=root.querySelector("[data-sc-project-mcp-count]"),list=root.querySelector("[data-sc-project-mcp-list]");
-        section.hidden=!mcps.length;
-        if (!mcps.length) { list.replaceChildren(); return; }
+        if (mcps===undefined||!mcps.length) { section.hidden=true; count.textContent=""; list.replaceChildren(); return; }
+        section.hidden=false;
         count.textContent=`(${mcps.length})`;
         list.replaceChildren(...listItems(mcps));
       }
@@ -279,58 +326,41 @@
           step.append(label);
           return step;
         }));
-        if (!selected.length) selectedNode.textContent=copy.rolesEmpty;
-        selectedNode.classList.toggle("sc-task-view__placeholder",!selected.length);
+        selectedNode.hidden=!selected.length;
+        if (selectedNode.previousElementSibling) selectedNode.previousElementSibling.hidden=!selected.length;
+        for (const [name,value] of Object.entries({target:work.target,task_type:work.task_type,role_selection_reason:work.role_selection_reason})) {
+          const node=root.querySelector(`[data-sc-field="${name}"]`),label=node?.previousElementSibling;
+          const text=optionalText(value),hidden=text===undefined||!text;
+          node.hidden=hidden;
+          if (label?.tagName==="DT") label.hidden=hidden;
+          node.textContent=text===undefined?"":text;
+        }
         root.__scTaskSummary={
           result:optionalText(work.summary),verified:stringList(work.verified_scope),
-          notes:[...stringList(work.unverified_scope).map(copy.unverifiedNote),...stringList(work.risks).map(copy.riskNote)]
+          notes:[work.unverified_scope===undefined?undefined:stringList(work.unverified_scope).map(copy.unverifiedNote),work.risks===undefined?undefined:stringList(work.risks).map(copy.riskNote)].filter(value=>value!==undefined).flat()
         };
       }
       function taskSummaryNode(root,copy) {
         const summary=document.createElement("div"),data=root.__scTaskSummary;
         summary.className="sc-task-view__summary-content";
-        const result=data.result||root.__scConclusionFallback||"";
-        [[copy.result,result],[copy.verified,data.verified||[]],[copy.notes,data.notes||[]]].forEach(([label,value])=>{
-          if (!value.length) return;
+        [[copy.result,data.result],[copy.verified,data.verified],[copy.notes,data.notes]].forEach(([label,value])=>{
+          if (value===undefined||!value.length) return;
           const section=document.createElement("section"),content=document.createElement(Array.isArray(value)?"ul":"p");
           if (Array.isArray(value)) content.append(...listItems(value));
           else content.textContent=value;
           section.append(textElement("h4",label),content);
           summary.append(section);
         });
+        if (!summary.children.length) return null;
         const title=textElement("h3",copy.taskSummary);
         title.className="sc-task-view__summary-title";
         summary.prepend(title);
         return summary;
       }
-      function acceptedRepair(snapshot, from, to) {
-        const work = asObject(snapshot.work_unit), handoff = Array.isArray(snapshot.handoffs) ? asObject(snapshot.handoffs.at(-1)) : {};
-        const state = normalizedStatus(snapshot.state), repairState = from === "qa" ? ["qa_failed", "qa_conditional"].includes(handoff.state) && (state === handoff.state || (state === "needs_revalidation" && snapshot.resume_state === "dev_in_progress")) : state === "cr_blocked" && handoff.state === "cr_blocked";
-        return repairState &&
-          typeof work.work_unit_id === "string" && work.work_unit_id.trim() !== "" && handoff.work_unit_id === work.work_unit_id &&
-          typeof work.reference_version === "string" && work.reference_version.trim() !== "" && handoff.reference_version === work.reference_version &&
-          handoff.from === from && handoff.to === to && handoff.handoff_result === "accepted" &&
-          Array.isArray(handoff.files) && handoff.files.length > 0 && handoff.files.every(file => filePath(file)) &&
-          typeof handoff.decision === "string" && handoff.decision.trim() !== "" && typeof handoff.next_action === "string" && handoff.next_action.trim() !== "";
-      }
-      function resolveActiveRole(details,state,selectedRoles,input={}) {
-        if (stoppedStates.has(normalizedStatus(state))) return null;
-        const active=selectedRoles.filter(role=>asObject(details[role]).status==="running");
-        if (active.length!==1) return null;
-        const repair=active[0]==="qa"&&asObject(details.cr).status==="blocked"&&asObject(details.cr).blocker_type==="test_assets"&&acceptedRepair(input,"cr","qa");
-        if (active[0]==="qa"&&(!selectedRoles.includes("cr")||(asObject(details.cr).status!=="passed"&&!repair))) return null;
-        const qaRepair=active[0]==="dev"&&selectedRoles.includes("qa")&&asObject(details.qa).status==="blocked"&&acceptedRepair(input,"qa","dev");
-        const handoff=Array.isArray(input.handoffs)?asObject(input.handoffs.at(-1)):{},work=asObject(input.work_unit);
-        const qaReturn=handoff.from==="qa"&&handoff.to==="dev"&&["qa_failed","qa_conditional"].includes(handoff.state)&&handoff.work_unit_id===work.work_unit_id&&handoff.reference_version===work.reference_version;
-        const qaRework=active[0]==="dev"&&(["qa_failed","qa_conditional"].includes(normalizedStatus(state))||(normalizedStatus(state)==="needs_revalidation"&&(asObject(details.qa).status==="blocked"||qaReturn)));
-        if (qaRework&&(!qaRepair||!selectedRoles.includes("cr")||!["pending","blocked"].includes(asObject(details.cr).status))) return null;
-        for (const role of selectedRoles.slice(0,selectedRoles.indexOf(active[0]))) {
-          const prior=asObject(details[role]).status;
-          if (prior===undefined||prior===null||prior==="") return null;
-          const retry=role==="cr"&&((qaRepair&&["pending","blocked"].includes(prior))||(prior==="blocked"&&(repair||(active[0]==="dev"&&acceptedRepair(input,role,active[0])))));
-          if (prior!=="passed"&&!retry) return null;
-        }
-        return active[0];
+      function resolveActiveRole(snapshot,selectedRoles) {
+        const {active,error}=resolveActivity(snapshot,selectedRoles);
+        if (error) throw new TypeError(error);
+        return active;
       }
       function renderWorkflowMotion(root,selectedRoles,activeRole,state) {
         const frame=root.querySelector("[data-sc-lane-frame]");
@@ -340,7 +370,7 @@
         view.classList.toggle("has-waiting-motion",taskState==="needs_user_confirm"||!stoppedStates.has(taskState));
         view.classList.toggle("has-blocked-motion",!["paused","waiting"].includes(taskState)&&!finishedStatuses.has(taskState));
       }
-      function renderList(container,value) { const values=asList(value).map(safeText).filter(text=>text.trim()); container.replaceChildren(); if (!values.length) return false; const list=document.createElement("ul"); list.append(...listItems(values)); container.append(list); return true; }
+      function renderList(container,value) { container.replaceChildren(); if (value===undefined) return false; const values=asList(value).map(safeText).filter(text=>text.trim()); if (!values.length) return false; const list=document.createElement("ul"); list.append(...listItems(values)); container.append(list); return true; }
       function detailField(body,label,value) {
         const section=document.createElement("section"),content=document.createElement("div");
         section.className="sc-task-view__detail-field";
@@ -350,30 +380,32 @@
         body.append(section);
       }
       const subskillNames={req:["align-with-visuals","grill-with-docs"],dev:["tech-select","refactor-with-goal","bug-fix","bug-cause","guide-debug","optimize"],cr:["review-with-goal"],qa:["test-with-goal","guide-debug"]};
-      const stringList=value=>Array.isArray(value)?value.map(optionalText).filter(Boolean):[];
+      const stringList=value=>{
+        if (value===undefined) return undefined;
+        if (!Array.isArray(value)) throw new TypeError("Task view values must be string arrays");
+        return value.map(item=>{
+          if (typeof item!=="string") throw new TypeError("Task view list values must be strings");
+          return item.trim();
+        }).filter(Boolean);
+      };
       function selectRoleSubskills(role,value,active) {
-        if (!Array.isArray(value)) return [];
-        const skills=new Map();
-        let running=null;
-        for (const input of value) {
+        if (value===undefined) return undefined;
+        if (!Array.isArray(value)) throw new TypeError(`Task view role_details.${role}.subskills must be an array`);
+        return value.map(input=>{
           const item=asObject(input),name=optionalText(item.name);
-          if (!subskillNames[role].includes(name)) continue;
-          if (!["goal","summary","question","result"].some(field=>optionalText(item[field]))&&!stringList(item.evidence).length) continue;
-          const skill=skills.get(name)||{name,running:false};
-          skills.set(name,skill);
-          if (active&&item.status==="running") running=skill;
-        }
-        if (running) running.running=true;
-        return [...skills.values()];
+          if (!subskillNames[role].includes(name)) throw new TypeError(`Task view role_details.${role}.subskills contains an unsupported name`);
+          return {name,running:active&&item.status==="running"};
+        });
       }
       function previewRoleFor(root) {
-        const selected=root.__scSelectedRoles||[];
-        const canPreview=role=>selected.includes(role)&&root.__scRoleDetails?.[role]?.status!=="pending";
-        if (root.__scSummaryInPreview) return canPreview(root.__scClickedRole)?root.__scClickedRole:null;
+        const selected=root.__scSelectedRoles;
+        const canPreview=role=>selected.includes(role)&&root.__scRoleDetails[role].status!=="pending";
+        if (canPreview(root.__scClickedRole)) return root.__scClickedRole;
+        if (root.__scSummaryInPreview) return null;
         const panel=root.querySelector("[data-sc-role-preview]");
         if (panel.contains(document.activeElement)&&canPreview(root.__scFocusedRole)) return root.__scFocusedRole;
-        if (root.__scRoleDetails?.[root.__scHoveredRole]?.status==="pending") return root.__scPreviewRole;
-        return [root.__scHoveredRole,root.__scFocusedRole,root.__scResolvedActiveRole,root.__scPreviewRole].find(canPreview)||null;
+        if (selected.includes(root.__scHoveredRole)) return canPreview(root.__scHoveredRole)?root.__scHoveredRole:null;
+        return canPreview(root.__scFocusedRole)?root.__scFocusedRole:null;
       }
       function cloneRoleDetail(source) {
         const copy=source.cloneNode(true);
@@ -382,51 +414,54 @@
         copy.classList.remove("is-detail-revealing");
         return copy;
       }
-      function filePath(value) {
-        const path=optionalText(value),local=path.replaceAll(String.fromCharCode(92),"/");
-        const relative=/^[a-z]:[/]$/i.test(local.slice(0,3))?local.slice(3):local;
-        const invalid=relative.includes(":")||typeof value==="string"&&/\p{Cc}/u.test(value);
-        return path&&!path.startsWith(String.fromCharCode(92))&&!local.startsWith("//")&&!local.endsWith("/")&&!invalid&&!relative.split("/").includes("..")?path:"";
+      function validateProjectRoot(value) {
+        const base=optionalText(value).replaceAll(String.fromCharCode(92),"/");
+        if (/\p{Cc}/u.test(value)||!(/^[a-z]:[/]/i.test(base)||base.startsWith("/")&&!base.startsWith("//"))||!filePath(base.replace(/[/]+$/,"")+"/_")) throw new TypeError("Task view project_root must be an absolute local directory path");
+        return base;
       }
       function displayFilePath(value,projectRoot) {
-        const path=filePath(value),local=path.replaceAll(String.fromCharCode(92),"/");
-        const base=optionalText(projectRoot).replaceAll(String.fromCharCode(92),"/"),windows=/^[a-z]:[/]/i.test(base);
-        if (!(windows||base.startsWith("/")&&!base.startsWith("//"))||!filePath(projectRoot.replace(/[\\/]+$/,"")+"/_")) return path;
-        const prefix=base.replace(/[/]+$/,"")+"/";
+        const path=absoluteFilePath(value);
+        if (!path) throw new TypeError("Task view file must be an absolute local file path");
+        if (projectRoot===undefined) return path;
+        const base=validateProjectRoot(projectRoot),local=path.replaceAll(String.fromCharCode(92),"/");
+        const prefix=base.replace(/[/]+$/,"")+"/",windows=/^[a-z]:[/]/i.test(base);
         const inside=windows?local.toLowerCase().startsWith(prefix.toLowerCase()):local.startsWith(prefix);
-        return inside?local.slice(prefix.length):path;
+        if (!inside) throw new TypeError("Task view file must be within project_root");
+        return local.slice(prefix.length);
       }
       function setFileSlot(node,value,projectRoot) {
-        const display=displayFilePath(value,projectRoot);
+        const display=value===undefined?"":displayFilePath(value,projectRoot);
         if (node.textContent!==display) { node.textContent=display; node.scrollLeft=0; }
-        node.title=value;
+        if (value===undefined) node.removeAttribute("title");
+        else node.title=value;
       }
       function observeFileActivity(previous,input,activeRole) {
-        const raw=asObject(asObject(asObject(input.role_details)[activeRole]).file_activity),current=filePath(raw.current);
-        if (!activeRole||stoppedStates.has(normalizedStatus(input.state))||!current) return null;
+        if (!activeRole||stoppedStates.has(normalizedStatus(input.state))) return null;
+        const raw=input.role_details[activeRole].file_activity;
+        if (raw===undefined) return null;
+        const current=absoluteFilePath(raw.current);
+        if (!current) throw new TypeError("Task view file_activity.current must be an absolute local file path");
         const changed=previous?.viewId===input.view_id&&previous.role===activeRole&&previous.current!==current;
-        return {viewId:input.view_id,role:activeRole,current,previous:filePath(raw.previous),next:filePath(raw.next),projectRoot:asObject(input.work_unit).project_root,changed,fromCurrent:changed?previous.current:""};
+        return {viewId:input.view_id,role:activeRole,current,previous:raw.previous,next:raw.next,projectRoot:input.work_unit.project_root,changed};
       }
       function renderFileActivity(root,role,changed=false) {
         root.__scFileMotionCleanup?.();
         root.__scFileMotionCleanup=undefined;
         const cleanups=[],activity=root.__scFileActivity;
         for (const strip of root.querySelectorAll("[data-sc-file-activity]")) {
-          const owner=strip.closest("[data-sc-role]")?.dataset.scRole||role;
+          const card=strip.closest("[data-sc-role]"),owner=card?card.dataset.scRole:role;
           const visible=!!activity&&activity.role===owner;
           strip.setAttribute("aria-hidden",String(!visible));
           strip.inert=!visible;
           for (const field of ["previous","current","next"]) {
-            const node=strip.querySelector(`[data-sc-file-${field}]`),value=visible?activity[field]:"";
+            const node=strip.querySelector(`[data-sc-file-${field}]`),value=visible?activity[field]:undefined;
             setFileSlot(node,value,activity?.projectRoot);
           }
           if (visible&&changed&&!prefersReducedMotion()&&strip.checkVisibility({visibilityProperty:true})) {
             const oldTrack=strip.querySelector("[data-sc-file-track]"),track=oldTrack.cloneNode(true);
             track.classList.remove("is-file-switching");
             oldTrack.replaceWith(track);
-            const previous=track.querySelector("[data-sc-file-previous]");
-            setFileSlot(previous,activity.fromCurrent,activity.projectRoot);
-            animateOnce(track,"is-file-switching",cleanups,()=>setFileSlot(previous,activity.previous,activity.projectRoot));
+            animateOnce(track,"is-file-switching",cleanups);
           }
         }
         root.__scFileMotionCleanup=()=>cleanups.forEach(cleanup=>cleanup());
@@ -451,14 +486,15 @@
       }
       function renderPreviewSize(root,copy) {
         const finished=root.__scSummaryInPreview,role=previewRoleFor(root);
-        const roles=finished?(root.__scSelectedRoles||[]).filter(selected=>root.__scRoleDetails?.[selected]?.status!=="pending"):[role].filter(Boolean);
+        const roles=finished?root.__scSelectedRoles.filter(selected=>root.__scRoleDetails?.[selected]?.status!=="pending"):[role].filter(Boolean);
         const copies=roles.map(selected=>root.querySelector(`[data-sc-role="${selected}"] > [data-sc-detail-body]`)).filter(Boolean).map(cloneRoleDetail);
-        if (finished) copies.push(taskSummaryNode(root,copy));
+        const summary=finished?taskSummaryNode(root,copy):null;
+        if (summary) copies.push(summary);
         root.querySelector("[data-sc-preview-size]").replaceChildren(...copies);
       }
       function renderRolePreview(root,force=false,preserveFocus=true) {
         const panel=root.querySelector("[data-sc-role-preview]");
-        const pendingHover=!root.__scSummaryInPreview&&root.__scRoleDetails?.[root.__scHoveredRole]?.status==="pending"&&!panel.contains(document.activeElement);
+        const pendingHover=!root.__scSummaryInPreview&&!previewRoleFor(root)&&root.__scRoleDetails?.[root.__scHoveredRole]?.status==="pending"&&!panel.contains(document.activeElement);
         panel.classList.toggle("is-pending-hover",pendingHover);
         const role=previewRoleFor(root);
         root.querySelectorAll("[data-sc-preview-link]").forEach(link=>{ link.hidden=pendingHover||link.closest("[data-sc-role]").dataset.scRole!==role; });
@@ -472,14 +508,7 @@
         root.__scRolePreviewMotionCleanup?.();
         root.__scRolePreviewMotionCleanup=undefined;
         if (!role) {
-          if (root.__scSummaryInPreview) {
-            body.replaceChildren();
-            return;
-          }
-          const empty=document.createElement("p");
-          empty.className="sc-task-view__preview-empty";
-          empty.append(document.createElement("br"));
-          body.replaceChildren(empty);
+          body.replaceChildren();
           return;
         }
         const source=root.querySelector(`[data-sc-role="${role}"] > [data-sc-detail-body]`),preview=cloneRoleDetail(source);
@@ -587,8 +616,11 @@
           case "passed": return {symbol:"🎉",motion:"is-celebrating"};
           case "pending":
           case "needs_user_confirm": return {symbol:"⌛",motion:"is-awaiting-user"};
-          case "blocked": return ["cr","qa"].includes(role)&&detail.blocker_type==="bug"?{symbol:"🐞",motion:"is-blocked-bug"}:{symbol:"👻",motion:"is-blocked-ghost"};
-          default: return {symbol:"🛠️",motion:""};
+          case "blocked":
+            if (["cr","qa"].includes(role)&&detail.blocker_type==="bug") return {symbol:"🐞",motion:"is-blocked-bug"};
+            if (role==="cr"&&detail.blocker_type==="test_assets") return {symbol:"👻",motion:"is-blocked-ghost"};
+            return;
+          default: throw new TypeError("Task view requires a supported role status");
         }
       }
       function roleNode(role,detail,activeRole,openRole,locale,copy) {
@@ -602,22 +634,26 @@
         name.className="sc-task-view__role-name";
         name.append(textElement("span",roleLabels[role]));
         const decoration=roleEmoji(role,detail);
-        const emoji=textElement("span",decoration.symbol);
-        emoji.className="sc-task-view__role-emoji"+(decoration.motion?" "+decoration.motion:"");
-        emoji.setAttribute("aria-hidden","true");
-        const emojiBadge=document.createElement("span");
-        emojiBadge.className="sc-task-view__role-emoji-badge";
-        emojiBadge.append(emoji);
-        name.append(emojiBadge);
+        if (decoration) {
+          const emoji=textElement("span",decoration.symbol);
+          emoji.className="sc-task-view__role-emoji"+(decoration.motion?" "+decoration.motion:"");
+          emoji.setAttribute("aria-hidden","true");
+          const emojiBadge=document.createElement("span");
+          emojiBadge.className="sc-task-view__role-emoji-badge";
+          emojiBadge.append(emoji);
+          name.append(emojiBadge);
+        }
         summary.setAttribute("aria-keyshortcuts","ArrowRight");
         summary.title=copy.detailShortcut;
         if (detail.status==="pending") {
           summary.setAttribute("aria-disabled","true");
           summary.tabIndex=-1;
         }
-        status.className=`sc-task-view__role-state sc-task-view__state--${state.tone}`;
-        status.textContent=state.label;
-        status.classList.toggle("is-status-running",active);
+        if (state) {
+          status.className=`sc-task-view__role-state sc-task-view__state--${state.tone}`;
+          status.textContent=state.label;
+          status.classList.toggle("is-status-running",active);
+        }
         const link=document.createElement("span");
         link.className="sc-task-view__preview-link";
         link.dataset.scPreviewLink="";
@@ -625,20 +661,19 @@
         link.hidden=true;
         const progress=document.createElement("span");
         progress.className="sc-task-view__role-progress";
-        progress.append(status);
+        if (state) progress.append(status);
         if (detail.status==="passed") {
           const elapsed=textElement("span",copy.roleElapsed),value=document.createElement("span");
           elapsed.className="sc-task-view__role-elapsed";
-          setElapsed(value,asObject(detail.metrics).elapsed_ms,copy);
-          elapsed.append(value);
-          progress.append(elapsed);
+          const hasElapsed=setElapsed(value,detail.metrics?.elapsed_ms,copy);
+          if (hasElapsed) { elapsed.append(value); progress.append(elapsed); }
         }
-        const skills=detail.status==="pending"?[]:selectRoleSubskills(role,detail.subskills,active);
-        for (const selectedSkill of skills.length?skills:[null]) {
+        const skills=detail.status==="pending"?undefined:selectRoleSubskills(role,detail.subskills,active);
+        if (skills!==undefined) for (const selectedSkill of skills) {
           const skill=document.createElement("span");
           skill.className="sc-task-view__role-subskill";
-          skill.title=skill.textContent=selectedSkill?.name||"";
-          skill.classList.toggle("is-status-running",selectedSkill?.running===true);
+          skill.title=skill.textContent=selectedSkill.name;
+          skill.classList.toggle("is-status-running",selectedSkill.running);
           progress.append(skill);
         }
         summary.append(name,progress,link);
@@ -653,15 +688,13 @@
         return node;
       }
       function handoffFiles(input,from,to) {
-        const work=asObject(input.work_unit),unit=optionalText(work.work_unit_id),version=optionalText(work.reference_version);
-        if (!unit||!Array.isArray(input.handoffs)||finishedStatuses.has(normalizedStatus(input.state))||asObject(asObject(input.role_details)[from]).status==="pending") return [];
-        const latest=input.handoffs.findLast(value=>{
-          const item=asObject(value);
-          return item.work_unit_id===unit&&(item.from===from&&item.to===to||item.from===to&&item.to===from);
-        });
-        if (latest?.from!==from||latest.to!==to||latest.handoff_result!=="accepted"||!Array.isArray(latest.files)) return [];
-        if (version&&optionalText(latest.reference_version)&&latest.reference_version!==work.reference_version) return [];
-        return [...new Set(latest.files.map(filePath).filter(Boolean))];
+        const {work_unit_id:unit,reference_version:version}=input.work_unit;
+        if (input.handoffs===undefined||finishedStatuses.has(normalizedStatus(input.state))||input.role_details[from].status==="pending") return [];
+        const latest=input.handoffs.findLast(item=>item.work_unit_id===unit&&
+          (item.from===from&&item.to===to||item.from===to&&item.to===from));
+        if (latest?.from!==from||latest.handoff_result!=="accepted"||latest.reference_version!==version||latest.files===undefined) return [];
+        if (!Array.isArray(latest.files)||latest.files.some(path=>!filePath(path))) throw new TypeError("Invalid handoff files");
+        return latest.files.map(filePath);
       }
       function renderHandoffFiles(connector,files,copy) {
         if (!files.length) { connector.setAttribute("aria-hidden","true"); return; }
@@ -686,7 +719,8 @@
         if (!preserveFocus||!selectedRoles.includes(root.__scHoveredRole)) root.__scHoveredRole=null;
         if (!preserveFocus||!selectedRoles.includes(root.__scFocusedRole)||box.contains(document.activeElement)) root.__scFocusedRole=null;
         if (!preserveFocus||!selectedRoles.includes(root.__scClickedRole)) root.__scClickedRole=null;
-        box.setAttribute("aria-label",copy.roleSequence(selectedRoles.map(role=>roleLabels[role])));
+        if (selectedRoles.length) box.setAttribute("aria-label",copy.roleSequence(selectedRoles.map(role=>roleLabels[role])));
+        else box.removeAttribute("aria-label");
         selectedRoles.forEach((role,index)=>{
           if (index) { const connector=document.createElement("span"); connector.className="sc-task-view__connector"; connector.dataset.scConnectorFrom=selectedRoles[index-1]; connector.dataset.scConnectorTo=role; renderHandoffFiles(connector,handoffFiles(input,selectedRoles[index-1],role),copy); fragment.append(connector); }
           const node=roleNode(role,asObject(details[role]),activeRole,openRole,locale,copy);
@@ -713,7 +747,7 @@
           }
           const role=summary.parentElement.dataset.scRole;
           if (root.__scPendingRoleSwitch?.to===role) root.__scClearPendingRoleSwitch?.();
-          root.__scClickedRole=root.__scSummaryInPreview&&root.__scClickedRole===role?null:role;
+          root.__scClickedRole=root.__scClickedRole===role?null:role;
           root.querySelectorAll("details[data-sc-role]").forEach(node=>node.classList.toggle("is-click-selected",node.dataset.scRole===root.__scClickedRole));
           renderRolePreview(root);
           root.__scRoleRippleMotionCleanup?.();
@@ -766,29 +800,31 @@
         root.__scDetailRevealCleanup=()=>{ root.removeEventListener("toggle",onToggle,true); [...pending.values()].forEach(cleanups=>cleanups.forEach(cleanup=>cleanup())); };
       }
       function animateOnce(node,className,cleanups,onFinish) { if (!node) return; node.classList.remove(className); void node.offsetWidth; node.classList.add(className); const finish=event=>{ if (event&&event.target!==node) return; node.classList.remove(className); node.removeEventListener("animationend",finish); node.removeEventListener("animationcancel",finish); onFinish?.(); }; node.addEventListener("animationend",finish); node.addEventListener("animationcancel",finish); cleanups.push(finish); }
-      function observeHandoff(previous,input,selectedRoles,activeRole=resolveActiveRole(asObject(input.role_details),input.state,selectedRoles,input)) {
+      function observeHandoff(previous,input,selectedRoles,activeRole) {
         const viewId=optionalText(input.view_id),sameView=!!viewId&&previous?.viewId===viewId;
-        const seen=new Set(sameView?previous.seen:[]),records=Array.isArray(input.handoffs)?input.handoffs.map(value=>{
+        if (input.handoffs!==undefined&&!Array.isArray(input.handoffs)) throw new TypeError("Task view handoffs must be an array");
+        const seen=new Set(sameView?previous.seen:[]),records=input.handoffs===undefined?undefined:input.handoffs.map(value=>{
           const item=asObject(value);
-          return {id:optionalText(item.handoff_id),from:optionalText(item.from),to:optionalText(item.to),hasUnit:Object.hasOwn(item,"work_unit_id"),unit:optionalText(item.work_unit_id),result:optionalText(item.handoff_result)};
-        }):null;
+          return {id:optionalText(item.handoff_id),from:optionalText(item.from),to:optionalText(item.to),hasUnit:Object.hasOwn(item,"work_unit_id"),unit:optionalText(item.work_unit_id),hasVersion:Object.hasOwn(item,"reference_version"),version:optionalText(item.reference_version),result:optionalText(item.handoff_result)};
+        });
         const before=sameView?previous.records:null,candidate=records?.at(-1);
-        const unchanged=(first,second)=>first.id===second.id&&first.from===second.from&&first.to===second.to&&first.hasUnit===second.hasUnit&&first.unit===second.unit&&first.result===second.result;
+        const unchanged=(first,second)=>first.id===second.id&&first.from===second.from&&first.to===second.to&&first.hasUnit===second.hasUnit&&first.unit===second.unit&&first.hasVersion===second.hasVersion&&first.version===second.version&&first.result===second.result;
         const appended=before&&records&&records.length===before.length+1&&before.every((item,index)=>unchanged(item,records[index]));
         const accepted=before&&records&&records.length===before.length&&candidate?.result==="accepted"&&before.at(-1)?.result==="pending"&&before.every((item,index)=>unchanged(index===records.length-1?{...item,result:"accepted"}:item,records[index]));
-        const ids=records?.map(item=>item.id).filter(Boolean)||[],unique=new Set(ids).size===ids.length;
+        const ids=records?.map(item=>item.id).filter(Boolean),unique=ids===undefined||new Set(ids).size===ids.length;
         const fromIndex=selectedRoles.indexOf(candidate?.from),toIndex=selectedRoles.indexOf(candidate?.to);
-        const valid=unique&&candidate?.id&&!seen.has(candidate.id)&&candidate.result==="accepted"&&fromIndex>=0&&toIndex>=0&&Math.abs(fromIndex-toIndex)===1&&(!candidate.hasUnit||(candidate.unit&&candidate.unit===optionalText(asObject(input.work_unit).work_unit_id)));
-        const event=(appended||accepted)&&valid&&activeRole===candidate.to?candidate:null;
+        const work=input.work_unit,valid=unique&&candidate?.id&&!seen.has(candidate.id)&&candidate.result==="accepted"&&fromIndex>=0&&toIndex>=0&&Math.abs(fromIndex-toIndex)===1&&candidate.unit===work.work_unit_id&&candidate.version===work.reference_version;
+        const stopped=stoppedStates.has(normalizedStatus(input.state));
+        const event=!stopped&&(appended||accepted)&&valid&&activeRole===candidate.to?candidate:null;
         records?.forEach(item=>{ if (item.id&&item.result==="accepted") seen.add(item.id); });
         // A restored or rewritten history becomes a baseline, never a replay queue.
-        return {viewId,records,seen,event};
+        return {viewId,state:input.state,records,seen,event};
       }
       function animateHandoff(root,event) {
         root.__scHandoffMotionCleanup?.();
         root.__scHandoffMotionCleanup=undefined;
         if (!event||prefersReducedMotion()) return;
-        const connectors=[...root.querySelectorAll("[data-sc-connector-from]")],connector=connectors.find(node=>node.dataset.scConnectorFrom===event.from&&node.dataset.scConnectorTo===event.to)||connectors.find(node=>node.dataset.scConnectorFrom===event.to&&node.dataset.scConnectorTo===event.from);
+        const connectors=[...root.querySelectorAll("[data-sc-connector-from]")],connector=connectors.find(node=>node.dataset.scConnectorFrom===event.from&&node.dataset.scConnectorTo===event.to||node.dataset.scConnectorFrom===event.to&&node.dataset.scConnectorTo===event.from);
         if (!connector) return;
         const cleanups=[],reverse=connector.dataset.scConnectorFrom!==event.from;
         connector.classList.toggle("is-handoff-reverse",reverse);
@@ -799,23 +835,18 @@
       function bindAnimationControls(root) { if (root.__scAnimationButtonBound) return; const button=root.querySelector("[data-sc-play-animation]"); if (!button) return; const onClick=()=>{ if (!root.__scDebugMode) return; root.__scManualMotionCleanup?.(); root.__scManualMotionCleanup=undefined; if (prefersReducedMotion()) return; const cleanups=[]; animateOnce(root.querySelector("details.is-active"),"is-manual-replay",cleanups); root.__scManualMotionCleanup=()=>cleanups.forEach(cleanup=>cleanup()); }; button.addEventListener("click",onClick); root.__scAnimationButtonBound=true; root.__scAnimationButtonCleanup=()=>button.removeEventListener("click",onClick); }
       window.renderSurveyCorpsTaskView=(root,snapshot,options)=>{
         if (!(root instanceof Element)) throw new TypeError("root must be a DOM element");
-        const locale=resolveLocale(asObject(options).systemLocale),copy=copyByLocale[locale];
         const view=root.matches(".sc-task-view")?root:root.querySelector(".sc-task-view");
+        if (!view) throw new TypeError("Task view root is missing its view element");
+        const locale=resolveLocale(options?.systemLocale),copy=copyByLocale[locale];
+        const {selectedRoles,details}=validateSnapshotForView(snapshot),input=snapshot,work=input.work_unit,state=input.state;
+        const activeRole=resolveActiveRole(input,selectedRoles),taskState=taskStatus(input,locale,selectedRoles,activeRole);
         localizeView(root,view,locale,copy);
-        const input=asObject(snapshot),work=asObject(input.work_unit),details=asObject(input.role_details),state=input.state;
         const fileReading=captureFileReading(root);
-        const selectedRoles=[...new Set(asList(work.roles).filter(value=>typeof value==="string").map(value=>value.trim().toLowerCase()).filter(value=>roles.includes(value)))];
-        const activeRole=resolveActiveRole(details,state,selectedRoles,input),userOpenRole=root.querySelector("details[data-sc-role][open]")?.dataset.scRole;
-        const sameView=root.__scViewId===input.view_id,openRole=sameView&&root.__scResolvedActiveRole===activeRole&&(userOpenRole===undefined||selectedRoles.includes(userOpenRole))?userOpenRole:activeRole;
-        const values={target:work.target,task_type:work.task_type,role_selection_reason:work.role_selection_reason};
-        Object.entries(values).forEach(([name,value])=>root.querySelectorAll(`[data-sc-field="${name}"]`).forEach(node=>{ node.textContent=safeText(value); node.classList.toggle("sc-task-view__placeholder",missing(value)); }));
+        const userOpenRole=root.querySelector("details[data-sc-role][open]")?.dataset.scRole;
+        const sameView=root.__scViewId===input.view_id,openRole=sameView&&selectedRoles.includes(userOpenRole)?userOpenRole:null;
         const status=root.querySelector('[data-sc-field="state"]');
-        const taskState=taskStatus(input,locale,selectedRoles,activeRole),stateLabel=taskState.phase;
-        if (status) {
-          status.textContent=taskState.label;
-          status.className=`sc-task-view__status ${stateClass(state)}`;
-          status.toggleAttribute("data-sc-mode",taskState.mode);
-        }
+        status.textContent=taskState;
+        status.className=`sc-task-view__status ${stateClass(state)}`;
         renderGitInfo(root,work);
         renderProjectMcps(root,work);
         renderRootMetadata(root,work,selectedRoles,copy);
@@ -826,17 +857,15 @@
         root.__scSummaryInPreview=summaryInPreview;
         renderTaskMetrics(root,work,state,copy);
         renderTaskTelemetry(root,work,locale,copy);
-        root.__scDebugMode=asObject(options).debug===true;
+        root.__scDebugMode=options?.debug===true;
         const playButton=root.querySelector("[data-sc-play-animation]");
         if (playButton) playButton.hidden=!root.__scDebugMode;
         if (!root.__scDebugMode) { root.__scManualMotionCleanup?.(); root.__scManualMotionCleanup=undefined; }
         root.__scFileActivity=observeFileActivity(root.__scFileActivity,input,activeRole);
-        root.__scResolvedActiveRole=activeRole;
         renderWorkflowMotion(root,selectedRoles,activeRole,state);
-        const executionFinished=work.execution_finished===true;
-        root.__scConclusionFallback=executionFinished&&!finishedStatuses.has(normalizedStatus(state))?copy.incomplete(stateLabel):copy.conclusion(stateLabel);
         view.classList.toggle("is-finished",root.__scSummaryInPreview);
-        root.querySelector("[data-sc-preview-summary]").replaceChildren(...(root.__scSummaryInPreview?[taskSummaryNode(root,copy)]:[]));
+        const summary=root.__scSummaryInPreview?taskSummaryNode(root,copy):null;
+        root.querySelector("[data-sc-preview-summary]").replaceChildren(...(summary?[summary]:[]));
         bindRolePreview(root);
         bindRoleRipple(root);
         renderRoles(root,details,activeRole,openRole,selectedRoles,sameView,input);
@@ -856,4 +885,5 @@
         bindDetailReveal(root);
         bindAnimationControls(root);
       };
+      window.renderSurveyCorpsTaskView.resolveLocale=resolveLocale;
     })();

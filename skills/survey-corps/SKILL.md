@@ -11,7 +11,7 @@ metadata:
 
 ## 解释顺序
 
-规则冲突时，授权与安全阻断优先于状态与交接门禁，状态与交接门禁优先于视图展示。对当前含 `work_unit` 的工作单元，必需字段或已提供字段若未定义、相互矛盾或证据不足，均不推断，暂停交接，按“交接与状态”区分同基线补材料、基线失效和全局阻断，并记录解除条件；可选字段缺失和无工作单元的旧纯视图仍按任务视图契约兼容。
+规则冲突时，授权与安全阻断优先于状态与交接门禁，状态与交接门禁优先于视图展示。含 `work_unit` 的快照必须包含每个已选角色的详情和合法 `status`。已提供字段类型或结构非法、相互矛盾，或必需字段缺失时，工具必须报错并隐藏旧视图；可选字段缺失时隐藏对应展示。证据不足时不推断，暂停交接，按“交接与状态”区分同基线补材料、基线失效和全局阻断，并记录解除条件；不接受无工作单元的纯视图。
 
 快照、摘要、证据、交接和任务视图不得写入密码、Token、密钥或未经授权的个人敏感信息；需要定位时使用脱敏后的路径、标识符或结果摘要。
 
@@ -24,8 +24,8 @@ metadata:
 显式启动 `sc` 后，编排者必须立即为**当前任务**调用 `show_sc_task_view(snapshot)`。该工具由 `survey-corps-task-view` MCP Apps server 提供，`req`、`dev`、`cr`、`qa` 共用该总视图入口。
 
 - 任务视图只有一条渲染路径：`show_sc_task_view(snapshot) -> ui://survey-corps/task-view -> 宿主内嵌 iframe`。禁止创建、复制、打开或展示本地 HTML 可视化产物，禁止文本、Markdown、Mermaid 或其他替代任务视图。
-- 显式未完成的前序角色不得跳过，旧快照缺失历史状态仍兼容。服务端会校验每个快照的状态一致性并拒绝矛盾更新，规则见下文“任务视图数据契约”。展示由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 执行，职责边界见 [TASK-VIEW.md](TASK-VIEW.md)。
-- `show_sc_task_view` 工具缺失、MCP App 资源无法加载或工具调用失败时，立即将当前工作单元标记为 `blocked`，停止启动角色或继续交接。阻断报告必须说明实际错误，恢复条件为安装并启用 `survey-corps-task-view` 插件、启用 MCP Apps，必要时重启宿主客户端并在新会话中确认该 tool 可用后重试。不得以任何降级视图绕过阻断。
+- 显式未完成的前序角色不得跳过。每个 `work_unit.roles` 中的角色必须在 `role_details` 中有详情对象，且 `status` 必须是 `pending`、`running`、`passed`、`blocked` 或 `needs_user_confirm`；缺少详情、缺少状态或非法状态均视为无效快照。服务端会校验每个快照的状态一致性并拒绝矛盾更新，规则见下文“任务视图数据契约”。展示由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 执行，职责边界见 [TASK-VIEW.md](TASK-VIEW.md)。
+- `show_sc_task_view` 工具缺失、MCP App 资源无法加载或工具调用失败时，立即将当前工作单元标记为 `blocked`，停止启动角色或继续交接。阻断报告必须说明实际错误，恢复条件为安装并启用 `survey-corps-task-view` 插件、启用 MCP Apps，必要时重启宿主客户端并在新会话中确认该 tool 可用后重试。任务视图收到工具错误或无效快照时，显示错误并隐藏旧视图，不显示旧快照或替代内容。不得以任何降级视图绕过阻断。
 - 每次角色启动、交接、状态变化、风险或证据变化，以及真实当前操作文件切换时，必须再次调用同一 `show_sc_task_view` tool 更新快照。视图仅随这些明确的编排动作刷新，不声明自动事件订阅、后台轮询或平台原生实时同步。
 - 每个工作单元的 `work_unit.roles` 只列本轮实际执行的角色，不沿用历史工作单元的角色链，也不默认填写全部角色。已登记 Bug 的默认链路为 `dev -> cr -> qa`；只有仍存在会改变方案或验收的需求歧义、且本轮确实需要 REQ 收敛时才前置 `req`。清晰的功能请求直接从 `dev` 开始。参与顺序按“最小编排”的场景表确定，不忽略已确认的参与列表重新推断。复审更新原角色卡，不复制角色。
 - 创建或唤醒 subagent 与授予角色执行权分开：角色保持 `pending` 或 `blocked` 时可先创建或唤醒对应 subagent，仅核验交接；有交接时由接收方填写 `handoff_result`，编排者不得代填。
@@ -123,13 +123,13 @@ REQ-only 场景在 `planned` 下完成需求交付，将 `req` 标记为 `passed
 
 ```yaml
 handoff:
-  work_unit_id:
+  work_unit_id:          # 必填；稳定的工作单元标识
   handoff_id:          # 可选；新建交接时分配，同一任务内唯一且稳定的交接标识
   from:
   to:
   state:
   handoff_result: pending | accepted | needs_revision | rejected
-  reference_version:
+  reference_version:     # 必填；当前需求、代码、配置或依赖基线
   files: []           # 可选；由交接方明确记录的文件路径字符串数组，不从摘要、证据或操作文件推断
   verified_scope: []
   unverified_scope: []
@@ -166,117 +166,39 @@ CR 未通过时，实现及单元测试问题交 `dev` 处理，再回到 `ready
 
 ### 快照更新与输出
 
-首次构建快照前读取本机操作系统的显示语言（Windows：`(Get-UICulture).Name`）。除非用户明确指定语言，每次发送快照时，标题、角色摘要、风险等生成正文统一使用该语言；无法读取时用用户当前使用的语言。固定文案、代码标识符、命令、路径和证据原文保持原样。
+首次构建快照前读取本机操作系统的显示语言（Windows：`(Get-UICulture).Name`）。每次发送快照时，标题、角色摘要、风险等生成正文使用该受支持语言；无法读取或语言不受支持时停止，不改用其他语言。固定文案、代码标识符、命令、路径和证据原文保持原样。
 
-按 `view_id` 缓存成功接收的 `structuredContent.snapshot`；更新时复制缓存、只改变化字段，仍发送完整快照。同一次编排动作的字段合并更新；不跨角色启动、交接或真实文件切换合并。当前已展示同一视图且 JSON 内容未变时跳过调用，不输出确认；不为计时或装饰重复刷新。成功且返回 ID 匹配才替换缓存；失败报告实际错误、保留旧值并停止交接。缓存丢失按权威记录重建；`{}` 仅恢复服务端最近快照，须核对 ID，不能代替更新。只输出真实 `result.content` 文本，不输出或顶层返回整份 result/snapshot；不重复读取或输出 HTML、CSS、JS 及历史快照。
+每次调用都必须传入当前工作单元的完整权威快照。helper 不读写快照缓存，每次显式更新都发送本次快照。省略快照、工具调用失败或返回的视图、工作单元、基线不匹配时，报告错误并停止交接。只输出真实 `result.content` 文本，不输出或顶层返回整份 result/snapshot；不重复读取或输出 HTML、CSS、JS 及历史快照。
 
-当前 `functions.exec` 每会话只定义一次 helper，所有更新串行等待；`store` 保存静态源码字符串，不保存函数。工具名以当前声明为准；首次、显式重新展示或服务端重启后，把完整权威快照作为第三参数强制发送，后续仅传变化。摘要保留结论、证据保留定位，不把日志或源码复制进快照，也不裁剪上报历史。
+快照更新 helper 位于 [snapshot-update.js](mcp-app/snapshot-update.js)。每个 `functions.exec` 会话从**当前已加载的同版本 Skill** 所在目录读取该文件一次，将返回源码存入 `store("sc-update")` 并 `eval(load("sc-update"))`；目录必须由当前 Skill 文件位置明确给出，不能从工作单元、其他仓库、用户会话目录或旧缓存推测。所有更新串行执行。同一次编排动作的字段合并更新；不跨角色启动、交接或真实文件切换合并。摘要保留结论、证据保留定位，不把日志或源码复制进快照，也不裁剪上报历史。
 
-- 首次调用 helper 前，若本机能定位当前 Skill 同版本、带 `collect-telemetry.js` 的 `mcp-app` 目录，将该系统绝对目录存入 `store("sc-telemetry-workdir", directory)`。
-- 只在主编排会话执行采集；首次和明确更新时读取，不单独刷新视图。
-- 若缓存路径未初始化，helper 从有效的绝对 `work_unit.project_root` 下定位仓库内 `skills/survey-corps/mcp-app` 采集器并在成功后缓存，不因初始化遗漏跳过采集。
-- helper 更新含 `work_unit` 的快照时，用 `git rev-parse --show-toplevel --abbrev-ref HEAD` 读取本地仓库根目录和当前分支；快照只写入仓库目录名和非 detached 分支名，Git 命令失败时不保留 `work_unit.git`，也不从模型输出恢复。
-- 该读取只随快照更新发生，不轮询。
+- helper 只在主编排会话执行遥测采集；首次和明确更新时读取，不单独刷新视图。
+- Git 只从明确提供的绝对 `work_unit.project_root` 读取；路径无效、命令失败或输出缺少仓库名时停止本次更新，不删除或改用其他目录的 `work_unit.git`。未提供 `project_root` 时保留调用者明确提供的 Git 字段。
+- 遥测采集器只从当前 Skill 同版本的明确绝对 `mcp-app` 目录读取；采集路径未初始化、路径无效或读取失败时停止本次更新，不删除、搜索其他目录或沿用旧数据。
 - 采集器只输出同一条宿主观测中的输入量、窗口和时间，只采用最近 60 分钟内的上下文样本，压缩或过期观测不采用。
-- 采集器内部的 `context_invalidated` 仅用于告诉 helper 压缩已清除上下文，不得写入任务快照。
-- 采集失败或成功但未产生新观测时，helper 可沿用快照中仍处于 60 分钟窗口的上下文与请求样本；新观测按时间覆盖同类旧值，过期值移除，压缩标记立即清除旧上下文。
-- 请求采样只关联当前主会话的 `codex_core::session::turn` 完成标记与精确 turn UUID；每个完成标记取其与前一个完成标记之间同 turn 的重试布尔状态，最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。
-- 无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。
-- 遥测展示由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 派生。
+- 每次成功采集只带本次采集到的新鲜观测；成功但没有新观测、观测过期或发生压缩时，不保留上次快照中的遥测字段。采集失败直接停止本次更新。请求采样只关联当前主会话 `codex_core::session::turn` 完成标记与精确 turn UUID；最多输出最近 10 项 `{observed_at_ms,retried}`，不输出 turn/request ID、原始日志或请求内容。
+- 无生命周期证据不猜成功；采集器不主动访问网络或特定中转站。遥测展示由 [任务视图 JS](mcp-app/assets/sc-task-view.js) 派生。
 
 ```javascript
-store("sc-update", String.raw`async (viewId, change, initial) => {
-const key = "sc-snapshot:" + viewId, saved = initial ?? load(key);
-if (!saved || saved.view_id !== viewId) throw new Error("缺少当前任务缓存；按权威记录重建完整快照。");
-const before = JSON.stringify(saved), snapshot = JSON.parse(before);
-change(snapshot);
-if (snapshot.work_unit) {
-  const work = snapshot.work_unit, gitCommand = { cmd: "git rev-parse --show-toplevel --abbrev-ref HEAD", login: false, max_output_tokens: 512 };
-  const projectRoot = work.project_root;
-  if (typeof projectRoot === "string" && /^(?:[A-Za-z]:[\\/]|\/)/.test(projectRoot) && !projectRoot.startsWith("\\\\")) gitCommand.workdir = projectRoot;
-  try {
-    let git;
-    try { git = await tools.exec_command(gitCommand); } catch (error) { if (!gitCommand.workdir) throw error; }
-    if (git?.exit_code !== 0 && gitCommand.workdir) { delete gitCommand.workdir; git = await tools.exec_command(gitCommand); }
-    if (git.exit_code === 0) {
-      const [root, head] = git.output.trim().split(/\r?\n/);
-      const repository = root?.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
-      const branch = head && head !== "HEAD" ? head.trim() : "";
-      if (repository || branch) work.git = { ...(repository ? { repository } : {}), ...(branch ? { branch } : {}) };
-      else delete work.git;
-    } else delete work.git;
-  } catch { delete work.git; }
-}
-if (initial == null && load("sc-current-view") === viewId && JSON.stringify(snapshot) === before) return;
-const work = snapshot.work_unit;
-const projectRoot = work?.project_root;
-const fallbackDirectory = typeof projectRoot === "string" && /^(?:[A-Za-z]:[\\/]|\/)/.test(projectRoot) && !projectRoot.startsWith("\\\\")
-  ? projectRoot.replace(/[\\/]+$/, "") + "/skills/survey-corps/mcp-app"
-  : null;
-const directory = load("sc-telemetry-workdir") ?? fallbackDirectory;
-if (work) {
-  const existingTelemetry = work.telemetry ?? {};
-  const legacyDisconnects = Array.isArray(existingTelemetry.request_events)
-    ? existingTelemetry.request_events.filter(event => event?.kind === "final_disconnect").map(event => event.observed_at_ms)
-    : [];
-  let telemetry = {};
-  if (directory) {
-    try {
-      const sample = await tools.exec_command({ cmd: "node --no-warnings ./collect-telemetry.js", workdir: directory, login: false, max_output_tokens: 1024 });
-      if (sample.exit_code === 0) {
-        const collected = JSON.parse(sample.output);
-        if (collected && typeof collected === "object" && !Array.isArray(collected)) {
-          telemetry = collected;
-          store("sc-telemetry-workdir", directory);
-        }
-      }
-    } catch { /* Optional telemetry cannot interrupt an authorized workflow update. */ }
-  }
-  const now = Date.now(), cutoff = now - 3600000;
-  const freshObservation = value => value && Number.isSafeInteger(value.observed_at_ms) && value.observed_at_ms >= cutoff && value.observed_at_ms <= now;
-  const collectedContext = freshObservation(telemetry.context) ? telemetry.context : null;
-  const existingContext = telemetry.context_invalidated === true ? null : existingTelemetry.context;
-  const context = [existingContext, collectedContext].filter(freshObservation).sort((first, second) =>
-    first.observed_at_ms - second.observed_at_ms
-  ).at(-1);
-  const sampleByTime = new Map();
-  for (const sample of [...(existingTelemetry.request_samples ?? []), ...(telemetry.request_samples ?? [])]) {
-    if (freshObservation(sample) && typeof sample.retried === "boolean") sampleByTime.set(sample.observed_at_ms, sample);
-  }
-  const samples = [...sampleByTime.values()].filter(sample =>
-    sample && Number.isSafeInteger(sample.observed_at_ms) && sample.observed_at_ms >= cutoff &&
-    sample.observed_at_ms <= now && typeof sample.retried === "boolean"
-  ).sort((first, second) => first.observed_at_ms - second.observed_at_ms).slice(-10);
-  const disconnect = Math.max(-1, ...[existingTelemetry.final_disconnect_at_ms, ...legacyDisconnects].filter(timestamp =>
-    Number.isSafeInteger(timestamp) && timestamp >= Math.max(0, cutoff) && timestamp <= now
-  ));
-  const mergedTelemetry = {
-    ...(context ? { context } : {}),
-    ...(samples.length ? { request_samples: samples } : {}),
-    ...(disconnect >= 0 ? { final_disconnect_at_ms: disconnect } : {})
-  };
-  if (Object.keys(mergedTelemetry).length) work.telemetry = mergedTelemetry;
-  else delete work.telemetry;
-}
-store("sc-current-view", null);
-const result = await tools.mcp__survey_corps_task_view__show_sc_task_view({ snapshot });
-for (const item of result.content ?? []) if (item.type === "text") text(item.text);
-if (result.isError) throw new Error("视图更新失败，停止交接；实际错误见工具返回。");
-const accepted = result.structuredContent?.snapshot;
-if (accepted?.view_id !== viewId) throw new Error("快照 ID 不匹配；停止交接。");
-store(key, accepted);
-store("sc-current-view", viewId);
-}`);
-// 后续调用只需这两行；eval 的输入仅限本会话定义的静态 helper。
+const helperDirectory = "<当前已加载的 survey-corps Skill 所在 mcp-app 绝对路径>";
+const source = await tools.exec_command({ cmd: "Get-Content -Raw -Encoding UTF8 .\\snapshot-update.js", workdir: helperDirectory, login: false, max_output_tokens: 8192 });
+if (source.exit_code !== 0) throw new Error("无法读取当前 Skill 的 snapshot-update.js；停止更新。");
+const validatorSource = await tools.exec_command({ cmd: "Get-Content -Raw -Encoding UTF8 .\\snapshot-validator.js", workdir: helperDirectory, login: false, max_output_tokens: 32768 });
+if (validatorSource.exit_code !== 0) throw new Error("无法读取当前快照校验器；停止更新。");
+eval(validatorSource.output);
+const validateSnapshot = globalThis.SurveyCorpsSnapshotValidator;
+if (typeof validateSnapshot !== "function") throw new Error("当前快照校验器不可用；停止更新。");
+store("sc-update", source.output);
+store("sc-telemetry-workdir", helperDirectory);
 const update = eval(load("sc-update"));
-await update("sc-task-view:<work_unit_id>", snapshot => { snapshot.role_details.dev.summary = "本轮实际变化"; });
+await update("sc-task-view:<work_unit_id>", snapshot => { snapshot.role_details.dev.summary = "本轮实际变化"; }, completeAuthoritativeSnapshot, validateSnapshot);
 ```
 
 ### 任务视图数据契约
 
-含 `work_unit` 的业务快照必须带已知 `state` 和 `roles`；首次校验阶段与角色一致性，后续同时校验阶段、角色跳转及不变的工作单元和角色顺序。暂停、等待、全局阻断或结束时须在同一快照停止角色。首次恢复暂停或补材料须给出 `resume_state`，已有会话按已保存的来源阶段恢复。`needs_revalidation` 必须声明最早失效阶段；基线变化也须进入复验或重新 CR。CR 阻断可先展示而未启动返修；恢复复审前必须观察到获授权的限定返修。无工作单元的旧纯视图仍兼容，已绑定任务仅允许纯暂停或等待控制，推进和结束必须发送完整快照。非法更新不会自动纠正状态，也不改变缓存、阶段记录或计时；服务重启后重新建立基线。
+每次视图调用都必须提交完整业务快照，包含 `view_id`、已知 `state`、非空 `work_unit_id`、`target`、`reference_version`、合法的 `task_type` 和 `work_unit.roles` 数组；角色名必须是小写合法且唯一的值。每个选中角色必须在 `role_details` 中有对象详情及合法 `status`（`pending`、`running`、`passed`、`blocked` 或 `needs_user_confirm`）。首次校验阶段与角色一致性，后续同时校验阶段、角色跳转及不变的工作单元和角色顺序。暂停、等待、全局阻断或结束时须在同一快照停止角色。首次恢复暂停或补材料须给出 `resume_state`，已有会话按已保存的来源阶段恢复。`needs_revalidation` 必须声明最早失效阶段；基线变化也须进入复验或重新 CR。CR 阻断可先展示而未启动返修；恢复复审前必须观察到获授权的限定返修。空参数、无工作单元的纯视图和纯暂停更新均拒绝；暂停或等待也必须发送完整快照。可选字段缺失时隐藏对应展示；已提供字段类型或结构非法时工具报错并隐藏视图，不推断、回退到默认值或恢复旧快照。非法更新不会自动纠正状态，也不改变阶段记录或计时；服务重启后重新建立基线。
 
-`role_details.<role>.file_activity={previous?,current,next?}` 记录实际操作文件。新值须为真实系统绝对路径（盘符根路径或 POSIX 根路径），兼容旧仓库相对路径；拒绝 UNC、URL、控制字符及 `..` 段，不拼接工作区路径。只有编排者明确提供 `work_unit.project_root` 时才可据此识别项目根。子代理在文件操作开始或切换前通过协作消息向唯一快照写入者报告，操作完成后清除 `current`，`next` 只填写已确定的下一文件；同文件连续操作不重复上报。收到切换后立即更新快照，不扫描 mtime、不从摘要推断。
+`role_details.<role>.file_activity={previous?,current,next?}` 记录实际操作文件。每个已提供值都须为真实系统绝对路径（盘符根路径或 POSIX 根路径）；拒绝相对路径、UNC、URL、控制字符及 `..` 段，不拼接工作区路径。只有编排者明确提供 `work_unit.project_root` 时才可据此识别项目根；已提供项目根时，根目录外的绝对操作路径会使视图报错，不回显完整路径作为替代。子代理在文件操作开始或切换前通过协作消息向唯一快照写入者报告，操作完成后清除 `current`，`next` 只填写已确定的下一文件；同文件连续操作不重复上报。收到切换后立即更新快照，不扫描 mtime、不从摘要推断。
 
 以下样例只定义字段语义和来源，字段可选性以注释为准。
 ```yaml
@@ -288,10 +210,8 @@ work_unit:
   git:                  # 可选；快照更新 helper 直接读取本地仓库目录名和分支
     repository:         # 可选；仓库短名称字符串，不传本机路径或远端 URL
     branch:             # 可选；当前分支字符串，游离 HEAD 时省略
-    commit:             # 可选；旧字段兼容保留
-    dirty:              # 可选；旧字段兼容保留
-  target:
-  task_type:             # 可选；新快照填写上文六种规范工作模式之一，旧自由文本兼容
+  target:                # 必填；本工作单元要交付的结果
+  task_type:             # 必填，填写上文六种规范工作模式之一
   roles: []
   role_selection_reason: # 可选；编排者选择参与角色的原因，规则见“启动别名”
   scope: []              # 可选；工作范围，文本或列表
@@ -316,9 +236,9 @@ work_unit:
 view_id:                 # 必填；同一工作单元始终使用的稳定逻辑 ID，格式为 sc-task-view:<work_unit_id>，不是路径、文件名或资源 URI，不用于定位本地产物
 state:                   # 必填；编排者计算的唯一当前状态，不由 handoffs 数组推断
 resume_state:            # needs_revalidation 或首次暂停/补材料时必填；声明恢复阶段
-role_details:            # 可选，以 req/dev/cr/qa 为键
+role_details:            # 为 work_unit.roles 中每个角色提供详情，以 req/dev/cr/qa 为键
   req:
-    status:              # 可选；仅 pending/running/passed/blocked/needs_user_confirm；交接记录不能替代它
+    status:              # 必填；仅 pending/running/passed/blocked/needs_user_confirm；交接记录不能替代它
     blocker_type:        # 可选；阻断原因分类；CR 的 test_assets 标记独立测试资产阻断
     metrics:             # 服务端自动填充该角色 elapsed_ms；首次可提供实测基线
     summary:
@@ -331,7 +251,7 @@ handoffs: []             # 权威交接记录，接收方填写接收结果
 
 `project_mcps` 只填写有当前项目初始化证据且本会话工具可用的 MCP 名称；缺少任一证据都不填写。不得填写地址、参数、密钥或未经确认的候选项。
 
-MCP server 对含 object `work_unit` 的快照按当前服务会话自动累计任务与角色耗时。任务耗时是角色活动时段的并集，角色耗时分别累计；只认角色自身显式 `status=running`，不得由任务状态推断。等待用户、暂停、等待、全局阻断和结束状态会停止计时；获授权的返修角色可按其显式运行状态累计。首次可提供实测 `elapsed_ms` 基线，后续回传不覆盖服务端累计值。视图不得自行计时或推算。状态变化与空参数恢复视图时结算；必须及时上报暂停和结束，服务端无法识别未上报的变化。记录按 `view_id` 隔离，最多保留 128 个任务并仅存内存。
+MCP server 对完整快照按当前服务会话自动累计任务与角色耗时。任务耗时是角色活动时段的并集，角色耗时分别累计；只认角色自身显式 `status=running`，不得由任务状态推断。等待用户、暂停、等待、全局阻断和结束状态会停止计时；获授权的返修角色可按其显式运行状态累计。首次可提供实测 `elapsed_ms` 基线，后续回传不覆盖服务端累计值。视图不得自行计时或推算。每次明确的快照更新都会结算；必须及时上报暂停和结束，服务端无法识别未上报的变化。记录按 `view_id` 隔离，最多保留 128 个任务并仅存内存。
 
 每当本轮执行结束时，编排者设置 `work_unit.execution_finished=true`，在结束快照中填写真实 `work_unit.summary`、验证范围和未验证范围，并先停止所有选中角色。该标记只表示本轮收尾，不代表工作流成功或满足完成门禁，也不改变任务状态、角色状态、计时终态或交接门禁；恢复执行前清除此字段。
 

@@ -3,8 +3,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { testWorkUnit } = require("./test-work-unit-fixture");
 
-const appTemplate = require("./task-view-template").readTaskViewTemplate();
+const appDocument = require("./task-view-template").readTaskViewTemplate();
+const appTemplate = ["sc-task-view.html", "sc-task-view.js"].map(file => fs.readFileSync(path.join(__dirname, "assets", file), "utf8")).join("\n");
+const workflowPolicy = fs.readFileSync(path.join(__dirname, "workflow-policy.js"), "utf8");
 const skillPath = path.join(__dirname, "..", "SKILL.md");
 const taskViewPath = path.join(__dirname, "..", "TASK-VIEW.md");
 const repositoryRoot = path.resolve(__dirname, "..", "..", "..");
@@ -13,58 +16,66 @@ assert.ok(!isSourceTree || fs.existsSync(skillPath), "repository Skill is missin
 assert.ok(!isSourceTree || fs.existsSync(taskViewPath), "task view contract is missing from the source tree");
 const skill = isSourceTree ? fs.readFileSync(skillPath, "utf8") : null;
 const taskView = isSourceTree ? fs.readFileSync(taskViewPath, "utf8") : null;
-const script = appTemplate.match(/<script>([\s\S]*?)<\/script>/)[1];
+const script = appDocument.match(/<script>([\s\S]*?)<\/script>/)[1];
 const context = { window: { addEventListener() {}, removeEventListener() {} } };
-vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.statusContract={resolveLocale,copyByLocale,stateText,stateClass,taskStatus,renderGitInfo,resolveActiveRole,renderWorkflowMotion,renderRootMetadata,taskSummaryNode,roleEmoji,filePath,observeFileActivity,handoffFiles,displayFilePath,setFileSlot,previewRoleFor};})();"), context, { timeout: 1000 });
-const { resolveLocale, copyByLocale, stateText, stateClass, taskStatus, renderGitInfo, resolveActiveRole, renderWorkflowMotion, renderRootMetadata, taskSummaryNode, roleEmoji, filePath, observeFileActivity, handoffFiles, displayFilePath, setFileSlot, previewRoleFor } = context.window.statusContract;
+vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.statusContract={resolveLocale,copyByLocale,stateClass,taskStatus,renderGitInfo,resolveActiveRole,renderWorkflowMotion,renderRootMetadata,taskSummaryNode,roleEmoji,validateSnapshotForView,filePath,absoluteFilePath,observeFileActivity,handoffFiles,displayFilePath,setFileSlot,previewRoleFor};})();"), context, { timeout: 1000 });
+const { resolveLocale, copyByLocale, stateClass, taskStatus, renderGitInfo, resolveActiveRole, renderWorkflowMotion, renderRootMetadata, taskSummaryNode, roleEmoji, validateSnapshotForView, filePath, absoluteFilePath, observeFileActivity, handoffFiles, displayFilePath, setFileSlot, previewRoleFor } = context.window.statusContract;
 const zh = copyByLocale["zh-CN"];
-const chineseStateText = value => stateText(value, "zh-CN");
-const activityInput=(current,view_id="files",state="dev_in_progress")=>({view_id,state,role_details:{dev:{file_activity:{previous:"src/a.js",current,next:"test/c.js"}}}});
-const firstActivity=observeFileActivity(null,activityInput("src/b.js"),"dev");
+const featureStatus = (state, locale = "zh-CN") => taskStatus({state, work_unit: testWorkUnit({roles: []})}, locale, [], null);
+const activityInput=(current,view_id="files",state="dev_in_progress")=>({view_id,state,work_unit:testWorkUnit({roles:["dev"]}),role_details:{dev:{status:"running",file_activity:{previous:"D:/workspace/kyojin/src/a.js",current,next:"D:/workspace/kyojin/test/c.js"}}}});
+const firstActivity=observeFileActivity(null,activityInput("D:/workspace/kyojin/src/b.js"),"dev");
 assert.equal(firstActivity.changed,false,"first file observation must remain static");
-assert.equal(observeFileActivity(firstActivity,activityInput("src/b.js"),"dev").changed,false,"same file refresh must not roll again");
-assert.equal(observeFileActivity(firstActivity,activityInput("test/c.js"),"dev").changed,true,"a same-task same-role file change must roll once");
-for (const previous of [undefined,"src/stale.js"]) {
-  const input=activityInput("src/c.js");
+assert.equal(observeFileActivity(firstActivity,activityInput("D:/workspace/kyojin/src/b.js"),"dev").changed,false,"same file refresh must not roll again");
+assert.equal(observeFileActivity(firstActivity,activityInput("D:/workspace/kyojin/test/c.js"),"dev").changed,true,"a same-task same-role file change must roll once");
+for (const previous of [undefined,"D:/workspace/kyojin/src/stale.js"]) {
+  const input=activityInput("D:/workspace/kyojin/src/c.js");
   input.role_details.dev.file_activity.previous=previous;
   const activity=observeFileActivity(firstActivity,input,"dev");
-  assert.equal(activity.fromCurrent,"src/b.js","transition must start with the actual observed previous current");
-  assert.equal(activity.previous,previous||"","settled previous must keep only the reported path");
+  assert.equal(activity.previous,previous,"the displayed previous path comes from the current snapshot");
+  assert.equal(Object.hasOwn(activity,"fromCurrent"),false,"rendering must not substitute a previous snapshot's current path");
 }
-assert.ok(appTemplate.includes("setFileSlot(previous,activity.fromCurrent,activity.projectRoot);"),"the moving old row must not use stale or missing reported previous");
-assert.equal(observeFileActivity(firstActivity,activityInput("test/c.js","other"),"dev").changed,false,"changing task must not replay a file roll");
-assert.equal(observeFileActivity({...firstActivity,role:"cr"},activityInput("test/c.js"),"dev").changed,false,"changing active roles must not replay a file roll");
-assert.equal(observeFileActivity(firstActivity,activityInput(""),"dev"),null,"clearing current must clear the entire file activity");
-assert.equal(observeFileActivity(firstActivity,activityInput("test/c.js"),null),null,"no legitimate active role may show an operation");
-for (const state of ["paused","waiting","blocked","needs_user_confirm","workflow_ready","skipped"]) assert.equal(observeFileActivity(firstActivity,activityInput("test/c.js","files",state),"dev"),null,"stopped and finished states must hide file activity");
+assert.equal(appTemplate.includes("setFileSlot(previous,activity.fromCurrent"),false,"file transition must not display an old snapshot value");
+assert.equal(observeFileActivity(firstActivity,activityInput("D:/workspace/kyojin/test/c.js","other"),"dev").changed,false,"changing task must not replay a file roll");
+assert.equal(observeFileActivity({...firstActivity,role:"cr"},activityInput("D:/workspace/kyojin/test/c.js"),"dev").changed,false,"changing active roles must not replay a file roll");
+assert.throws(()=>observeFileActivity(firstActivity,activityInput(""),"dev"),/absolute local file path/,"an invalid current path must be rejected");
+assert.throws(()=>observeFileActivity(firstActivity,activityInput("test/c.js"),"dev"),/absolute local file path/,"relative file activity must be rejected");
+assert.equal(observeFileActivity(firstActivity,activityInput("D:/workspace/kyojin/test/c.js"),null),null,"no legitimate active role may show an operation");
+for (const state of ["paused","waiting","blocked","needs_user_confirm","workflow_ready","skipped"]) assert.equal(observeFileActivity(firstActivity,activityInput("D:/workspace/kyojin/test/c.js","files",state),"dev"),null,"stopped and finished states must hide file activity");
 for (const path of [undefined,null,{},42,"","  ","../secret","src/../secret","C:private","C:/src/../secret","/src/../secret","//server/share","C:/folder/","file:///private","https://example.test/file","src/line\nfile"]) assert.equal(filePath(path),"","only local paths without traversal, UNC, schemes or controls may be displayed");
-for (const path of ["src/file.js","D:/workspace/kyojin/src/file.js","D:\\workspace\\kyojin\\src\\file.js","/workspace/kyojin/src/file.js"]) assert.equal(filePath(path),path,"absolute local paths and legacy relative paths remain literal");
+for (const path of ["src/file.js","D:/workspace/kyojin/src/file.js","D:\\workspace\\kyojin\\src\\file.js","/workspace/kyojin/src/file.js"]) assert.equal(filePath(path),path,"the shared path parser retains handoff path support");
+for (const path of ["D:/workspace/kyojin/src/file.js","D:\\workspace\\kyojin\\src\\file.js","/workspace/kyojin/src/file.js"]) assert.equal(absoluteFilePath(path),path,"file activity accepts absolute local paths");
+assert.equal(absoluteFilePath("src/file.js"),"");
 assert.equal(filePath(String.fromCharCode(92,92)+"server/share"),"","UNC paths are outside the local reporting contract");
-for (const [value,root,expected] of [["D:/workspace/kyojin/skills/dev/SKILL.md","D:/workspace/kyojin","skills/dev/SKILL.md"],["d:/WORKSPACE/KYOJIN/src/File.js","D:/workspace/kyojin/","src/File.js"],["D:\\workspace\\kyojin\\src\\file.js","D:/workspace/kyojin","src/file.js"],["/workspace/project/src/file.js","/workspace/project/","src/file.js"],["/workspace/Project/file.js","/workspace/project","/workspace/Project/file.js"],["D:/workspace/kyojin-other/file.js","D:/workspace/kyojin","D:/workspace/kyojin-other/file.js"],["skills/file.js","D:/workspace/kyojin","skills/file.js"],["D:/file.js","D:/","file.js"],["/file.js","/","file.js"]]) assert.equal(displayFilePath(value,root),expected,"only explicit root descendants become project paths");
-for (const root of [undefined,null,{},"","project","D:","../project","D:/workspace/../kyojin","https://example.test/project","//server/project",String.fromCharCode(92,92)+"server/project","D:/work"+String.fromCharCode(10)]) assert.equal(displayFilePath("D:/work/src/file.js",root),"D:/work/src/file.js","unknown or invalid roots never shorten a path");
-const pathNode={textContent:"",title:"",scrollLeft:0};
+for (const [value,root,expected] of [["D:/workspace/kyojin/skills/dev/SKILL.md","D:/workspace/kyojin","skills/dev/SKILL.md"],["d:/WORKSPACE/KYOJIN/src/File.js","D:/workspace/kyojin/","src/File.js"],["D:\\workspace\\kyojin\\src\\file.js","D:/workspace/kyojin","src/file.js"],["/workspace/project/src/file.js","/workspace/project/","src/file.js"],["D:/workspace/kyojin/skills/file.js","D:/workspace/kyojin","skills/file.js"],["D:/file.js","D:/","file.js"],["/file.js","/","file.js"]]) assert.equal(displayFilePath(value,root),expected,"only explicit root descendants become project paths");
+assert.throws(()=>displayFilePath("skills/file.js","D:/workspace/kyojin"),/absolute local file path/);
+for (const [value,root] of [["/workspace/Project/file.js","/workspace/project"],["D:/workspace/kyojin-other/file.js","D:/workspace/kyojin"],["D:/work/src/file.js","D:/workspace"]]) assert.throws(()=>displayFilePath(value,root),/within project_root/,"absolute paths outside an explicit project root must be rejected");
+assert.equal(displayFilePath("D:/work/src/file.js",undefined),"D:/work/src/file.js","omitted root preserves the supplied path");
+for (const root of ["","project","D:","../project","D:/workspace/../kyojin","https://example.test/project","//server/project",String.fromCharCode(92,92)+"server/project","D:/work"+String.fromCharCode(10)]) assert.throws(()=>displayFilePath("D:/work/src/file.js",root),/absolute local directory path/,"invalid explicit roots must be rejected");
+for (const root of [null,{}]) assert.throws(() => displayFilePath("D:/work/src/file.js",root), /text values must be strings/);
+const pathNode={textContent:"",title:"",scrollLeft:0,removeAttribute(name){delete this[name];}};
 setFileSlot(pathNode,"D:/work/src/file.js","D:/work");assert.equal(pathNode.textContent,"src/file.js");assert.equal(pathNode.title,"D:/work/src/file.js");
 pathNode.scrollLeft=18;setFileSlot(pathNode,"D:/work/src/file.js","D:/work");assert.equal(pathNode.scrollLeft,18,"unchanged display preserves horizontal reading");
 setFileSlot(pathNode,"D:/work/src/file.js","D:/");assert.equal(pathNode.textContent,"work/src/file.js");assert.equal(pathNode.scrollLeft,0,"changed root refreshes display");
 const rooted=activityInput("D:/work/src/file.js");rooted.work_unit={project_root:"D:/work"};const rootedActivity=observeFileActivity(null,rooted,"dev");rooted.work_unit.project_root="D:/";assert.equal(observeFileActivity(rootedActivity,rooted,"dev").changed,false,"root display changes do not change actual file identity");
-const transfer = fields => ({work_unit_id:"unit",from:"req",to:"dev",handoff_result:"accepted",files:["docs/需求.md"],...fields});
-const transferred = (records,unit="unit") => Array.from(handoffFiles({work_unit:{work_unit_id:unit},handoffs:records},"req","dev"));
+const transfer = fields => ({work_unit_id:"unit",reference_version:"v1",state:"planned",from:"req",to:"dev",handoff_result:"accepted",files:["docs/需求.md"],...fields});
+const transferred = (records,unit="unit") => Array.from(handoffFiles({state:"planned",work_unit:{work_unit_id:unit,reference_version:"v1"},role_details:{req:{status:"passed"}},handoffs:records},"req","dev"));
 assert.deepEqual(transferred([transfer({})]),["docs/需求.md"]);
-assert.deepEqual(transferred([transfer({files:[" docs/a.md ","docs/a.md",null,"../secret","D:/work/b.js"]})]),["docs/a.md","D:/work/b.js"]);
-for (const fields of [{work_unit_id:undefined},{work_unit_id:"other"},{handoff_result:"pending"},{handoff_result:"rejected"},{from:"dev",to:"req"},{files:undefined},{files:"docs/a.md"}]) assert.deepEqual(transferred([transfer(fields)]),[]);
+assert.deepEqual(transferred([transfer({files:[" docs/a.md ","docs/a.md","D:/work/b.js"]})]),["docs/a.md","docs/a.md","D:/work/b.js"],"handoff rendering must preserve repeated file entries");
+for (const files of [["docs/a.md",null],["docs/a.md","../secret"],"docs/a.md",null]) assert.throws(() => transferred([transfer({files})]), /files|paths/);
+for (const fields of [{work_unit_id:undefined},{work_unit_id:"other"},{reference_version:undefined},{reference_version:"v2"},{handoff_result:"pending"},{handoff_result:"rejected"},{from:"dev",to:"req"},{files:undefined}]) assert.deepEqual(transferred([transfer(fields)]),[]);
 for (const fields of [{handoff_result:"pending"},{handoff_result:"needs_revision"},{from:"dev",to:"req"},{files:[]}]) assert.deepEqual(transferred([transfer({}),transfer(fields)]),[],"latest pair record suppresses stale forward files");
 assert.deepEqual(transferred([transfer({}),transfer({work_unit_id:"other",files:["other.md"]})]),["docs/需求.md"],"another task does not replace the current task handoff");
 assert.deepEqual(transferred([transfer({})],""),[]);
-const reviewTransfer=fields=>transfer({from:"cr",to:"qa",...fields}),reviewFiles=(records,status,version)=>Array.from(handoffFiles({work_unit:{work_unit_id:"unit",reference_version:version},role_details:{cr:{status}},handoffs:records},"cr","qa"));
-assert.deepEqual(reviewFiles([reviewTransfer({})],"pending"),[],"pending CR must not expose a previous CR-to-QA delivery");
-for(const status of ["passed","blocked",undefined])assert.deepEqual(reviewFiles([reviewTransfer({})],status),["docs/需求.md"],"passed, blocked repair and legacy missing sender status remain compatible");
+const reviewTransfer=fields=>transfer({from:"cr",to:"qa",...fields}),reviewFiles=(records,status,version)=>Array.from(handoffFiles({state:"ready_for_cr",work_unit:{work_unit_id:"unit",reference_version:version},role_details:{cr:{status}},handoffs:records},"cr","qa"));
+assert.deepEqual(reviewFiles([reviewTransfer({reference_version:"v1"})],"pending","v1"),[],"pending CR must not expose a previous CR-to-QA delivery");
+for(const status of ["passed","blocked"])assert.deepEqual(reviewFiles([reviewTransfer({reference_version:"v1"})],status,"v1"),["docs/需求.md"],"handoff labels require the current reference version");
 assert.deepEqual(reviewFiles([reviewTransfer({reference_version:"v2"})],"passed","v2"),["docs/需求.md"]);
 assert.deepEqual(reviewFiles([reviewTransfer({reference_version:"v1"})],"passed","v2"),[],"an explicit version mismatch must hide obsolete files");
 assert.deepEqual(reviewFiles([reviewTransfer({reference_version:"v2"}),reviewTransfer({reference_version:"v1"})],"passed","v2"),[],"a mismatched latest delivery must not fall back to an older matching record");
-assert.deepEqual(reviewFiles([reviewTransfer({reference_version:"v2"})],"passed"),["docs/需求.md"],"legacy work units without versions retain their delivery");
-assert.deepEqual(reviewFiles([reviewTransfer({})],"passed","v2"),["docs/需求.md"],"legacy deliveries without versions remain compatible");
-for(const state of ["completed","complete","done","success","successful","succeeded","passed","qa_passed","qa_success","workflow_ready","failed","cancelled","canceled","skipped"," COMPLETED "])assert.deepEqual(Array.from(handoffFiles({state,work_unit:{work_unit_id:"unit"},handoffs:[transfer({})]},"req","dev")),[],state+" must hide delivery labels after task termination");
-for(const state of ["dev_in_progress","paused","needs_user_confirm","blocked"])assert.deepEqual(Array.from(handoffFiles({state,work_unit:{work_unit_id:"unit"},handoffs:[transfer({})]},"req","dev")),["docs/需求.md"],state+" must retain an otherwise eligible delivery");
+assert.deepEqual(reviewFiles([reviewTransfer({reference_version:"v2"})],"passed"),[],"missing current baseline cannot expose a delivery");
+assert.deepEqual(reviewFiles([reviewTransfer({})],"passed","v2"),[],"missing handoff baseline cannot expose a delivery");
+for(const state of ["completed","complete","done","success","successful","succeeded","passed","qa_passed","qa_success","workflow_ready","failed","cancelled","canceled","skipped"," COMPLETED "])assert.deepEqual(Array.from(handoffFiles({state,work_unit:{work_unit_id:"unit",reference_version:"v1"},role_details:{req:{status:"passed"}},handoffs:[transfer({})]},"req","dev")),[],state+" must hide delivery labels after task termination");
+for(const state of ["dev_in_progress","paused","needs_user_confirm","blocked"])assert.deepEqual(Array.from(handoffFiles({state,work_unit:{work_unit_id:"unit",reference_version:"v1"},role_details:{req:{status:"passed"}},handoffs:[transfer({})]},"req","dev")),["docs/需求.md"],state+" must retain an otherwise eligible delivery");
 assert.equal(filePath(" src/<img onerror=alert(1)>.js "),"src/<img onerror=alert(1)>.js","path text must remain literal for textContent output");
 assert.ok(appTemplate.includes("node.textContent=display;")&&appTemplate.includes("node.title=value;"),"file rows keep literal display and full-path tooltip separate");
 assert.ok(appTemplate.includes("if (node.textContent!==display)"),"same-file refresh must preserve horizontal reading position");
@@ -81,22 +92,20 @@ const workUnitExample = snapshotExample.match(/^work_unit:\r?\n([\s\S]*?)(?=^[^\
 const gitNode = {};
 const gitRoot = { querySelector: () => gitNode };
 const gitPayload = '<img src=x onerror="alert(1)">';
-const gitWork = { git: { repository: " kyojin ", branch: gitPayload, commit: "abcdef1234567890", dirty: true } };
+const gitWork = { git: { repository: " kyojin ", branch: gitPayload } };
 renderGitInfo(gitRoot, gitWork);
 assert.equal(gitNode.textContent, `kyojin · ${gitPayload}`, "Git display must contain only literal repository and branch names");
 assert.equal(gitNode.hidden, false);
-assert.equal(gitWork.git.commit, "abcdef1234567890", "hidden legacy metadata must remain in the snapshot");
-for (const git of [undefined, null, [], "main", {}, { repository: 42, branch: {}, commit: "invalid", dirty: "true" }, { repository: "  ", branch: " ", commit: "abcdef", dirty: false }, { commit: "abcdef1234567890" }, { dirty: true }, { commit: "abcdef1234567890", dirty: false }]) {
+for (const git of [undefined, {}, { repository: "  ", branch: " " }]) {
   renderGitInfo(gitRoot, { git });
   assert.equal(gitNode.hidden, true, "missing or invalid Git metadata must hide the whole row");
   assert.equal(gitNode.textContent, "", "rerender must clear stale Git information");
 }
-renderGitInfo(gitRoot, { git: { branch: "main", dirty: false } });
+for (const git of [null, [], "main", { repository: 42, branch: {} }, { repository: "kyojin", extra: true }]) assert.throws(() => validateSnapshotForView({view_id:"git:invalid",state:"planned",work_unit:testWorkUnit({roles:[],git})}), /snapshot/);
+renderGitInfo(gitRoot, { git: { branch: "main" } });
 assert.equal(gitNode.textContent, "main", "partial metadata must not invent a prefix or missing repository");
-for (const dirty of [true, false]) {
-  renderGitInfo(gitRoot, { git: { repository: " kyojin ", branch: " codex/sc-git-animated-emoji ", commit: "abcdef1234567890", dirty } });
-  assert.equal(gitNode.textContent, "kyojin · codex/sc-git-animated-emoji", "commit and dirty values must never add visible metadata");
-}
+renderGitInfo(gitRoot, { git: { repository: " kyojin ", branch: " codex/sc-git-animated-emoji " } });
+assert.equal(gitNode.textContent, "kyojin · codex/sc-git-animated-emoji");
 renderGitInfo(gitRoot, { git: { repository: "kyojin" } });
 assert.equal(gitNode.textContent, "kyojin");
 assert.match(appTemplate, /<header[^>]*>\s*<div class="sc-task-view__topbar">\s*<div class="sc-task-view__header-left">\s*<p[^>]*\bdata-sc-git\b[^>]*\bhidden\b[^>]*>[\s\S]*?data-sc-telemetry[\s\S]*?data-sc-field="state"/, "Git, optional telemetry and global state must share the first header row in that order");
@@ -107,17 +116,20 @@ assert.match(appTemplate, /@keyframes sc-fire-sparks \{[^\r\n]*translate\(2px,-9
 assert.match(appTemplate, /emoji\.setAttribute\("aria-hidden","true"\)/, "the emoji must remain decorative");
 assert.match(appTemplate, /\.sc-task-view__role-emoji \{[^}]*font-size:18px;/, "role emoji must use the larger eighteen-pixel size in its existing position");
 for (const role of ["req","dev","cr","qa"]) {
-  for (const blocker_type of [undefined,null,"bug","BUG"," bug ",{},true]) {
+  for (const blocker_type of [undefined,null,"bug","BUG"," bug ","test_assets",{},true]) {
     const detail={status:"blocked",blocker_type,summary:"Bug reported"},before=JSON.stringify(detail);
     const bug=["cr","qa"].includes(role)&&blocker_type==="bug",emoji=roleEmoji(role,detail);
-    assert.equal(emoji.symbol,bug?"🐞":"👻");assert.equal(emoji.motion,bug?"is-blocked-bug":"is-blocked-ghost");
+    const assetBlock=role==="cr"&&blocker_type==="test_assets";
+    assert.equal(emoji?.symbol,bug?"🐞":assetBlock?"👻":undefined);assert.equal(emoji?.motion,bug?"is-blocked-bug":assetBlock?"is-blocked-ghost":undefined);
     assert.equal(JSON.stringify(detail),before,"emoji derivation must preserve the authoritative detail");
   }
-  for (const [status,symbol,motion] of [["passed","🎉","is-celebrating"],["needs_user_confirm","⌛","is-awaiting-user"],["pending","⌛","is-awaiting-user"],["running","🔥",""],["BLOCKED","🛠️",""],[undefined,"🛠️",""]]) {
+  for (const [status,symbol,motion] of [["passed","🎉","is-celebrating"],["needs_user_confirm","⌛","is-awaiting-user"],["pending","⌛","is-awaiting-user"],["running","🔥",""]]) {
     const emoji=roleEmoji(role,{status,blocker_type:"bug"});assert.equal(emoji.symbol,symbol);assert.equal(emoji.motion,motion);
   }
+  assert.throws(() => roleEmoji(role,{}), /supported role status/, "missing role status must be rejected");
+  assert.throws(() => roleEmoji(role,{status:"BLOCKED"}), /supported role status/);
 }
-assert.match(appTemplate, /has-blocked-motion \.sc-task-view__role-emoji\.is-blocked-ghost \{ animation:sc-ghost-float var\(--emoji-period\)/, "ordinary blockers must use the shared gentle float period");
+assert.match(appTemplate, /has-blocked-motion \.sc-task-view__role-emoji\.is-blocked-ghost \{ animation:sc-ghost-float var\(--emoji-period\)/, "explicit CR test-asset blockers must use the shared gentle float period");
 assert.match(appTemplate, /@media \(prefers-reduced-motion:no-preference\) \{ \.sc-task-view\.has-blocked-motion \.sc-task-view__role-emoji\.is-blocked-ghost::before \{[^}]*position:absolute;[^}]*pointer-events:none;[^}]*animation:sc-ghost-tongue var\(--emoji-period\)/, "ghost tongues must reuse the blocker gate and disappear under reduced motion");
 assert.match(appTemplate, /@keyframes sc-ghost-tongue \{ 0%,20%,85%,100% \{ transform:scaleY\(0\); \} 40%,65% \{ transform:scaleY\(1\); \} \}/, "the tongue must extend and retract continuously within the existing period");
 assert.match(appTemplate, /has-blocked-motion \.sc-task-view__role-emoji\.is-blocked-bug \{ animation:sc-bug-crawl var\(--emoji-period\)/, "explicit CR and QA bugs must use the shared crawl period");
@@ -138,22 +150,32 @@ const laneFrame = { toggleAttribute: (name, value) => { assert.equal(name, "hidd
 const laneRoot = { querySelector: () => laneFrame };
 const selectedRoles = ["dev", "cr", "qa"];
 const validDetails = { dev: { status: "running" }, cr: { status: "pending" }, qa: { status: "pending" } };
-renderWorkflowMotion(laneRoot, selectedRoles, resolveActiveRole(validDetails, "dev_in_progress", selectedRoles), "dev_in_progress");
+renderWorkflowMotion(laneRoot, selectedRoles, resolveActiveRole({state:"dev_in_progress",work_unit:{roles:selectedRoles},role_details:validDetails}, selectedRoles), "dev_in_progress");
 assert.equal(laneFrame.waiting, true, "pending hourglasses may flip while another role works");
-assert.equal(resolveActiveRole(validDetails, "dev_in_progress", selectedRoles), "dev", "pending hourglasses must not change the sole active role");
+assert.equal(resolveActiveRole({state:"dev_in_progress",work_unit:{roles:selectedRoles},role_details:validDetails}, selectedRoles), "dev", "pending hourglasses must not change the sole active role");
 for (const [state, details, expected] of [
   ["dev_in_progress", validDetails, true],
-  ...["paused", "waiting", "blocked", "needs_user_confirm", "completed", "workflow_ready", "skipped", "passed", "qa_success"].map(state => [state, validDetails, false]),
-  ["planned", { dev: { status: "pending" } }, false],
-  ["ready_for_cr", { dev: { status: "running" }, cr: { status: "running" } }, false],
-  ["ready_for_qa", { dev: { status: "passed" }, cr: { status: "pending" }, qa: { status: "running" } }, false],
+  ["planned", { dev: { status: "pending" }, cr: { status: "pending" }, qa: { status: "pending" } }, false],
   ["ready_for_qa", { dev: { status: "passed" }, cr: { status: "passed" }, qa: { status: "running" } }, true],
-  ["ready_for_qa", { cr: { status: "passed" }, qa: { status: "running" } }, false],
 ]) {
-  renderWorkflowMotion(laneRoot, selectedRoles, resolveActiveRole(details, state, selectedRoles), state);
+  renderWorkflowMotion(laneRoot, selectedRoles, resolveActiveRole({state,work_unit:{roles:selectedRoles},role_details:details}, selectedRoles), state);
   assert.equal(laneFrame.hidden, false, "selected role chains retain their frame");
   assert.equal(laneFrame.running, expected, `${state} must not invent workflow activity`);
 }
+for (const state of ["paused", "waiting", "blocked", "needs_user_confirm", "completed", "workflow_ready", "skipped", "passed", "qa_success"]) {
+  assert.throws(() => resolveActiveRole({state,work_unit:{roles:selectedRoles},role_details:validDetails}, selectedRoles), /cannot retain a running role/, `${state} cannot conceal a running role`);
+}
+assert.throws(
+  () => resolveActiveRole({state:"ready_for_cr",work_unit:{roles:selectedRoles},role_details:{dev:{status:"running"},cr:{status:"running"},qa:{status:"pending"}}}, selectedRoles),
+  /Serial workflow permits only one active role/,
+  "simultaneously running roles are invalid workflow input"
+);
+assert.throws(
+  () => resolveActiveRole({state:"ready_for_qa",work_unit:{roles:selectedRoles},role_details:{dev:{status:"passed"},cr:{status:"pending"},qa:{status:"running"}}}, selectedRoles),
+  /QA can run only when selected CR has passed/,
+  "an active role cannot skip an explicitly pending predecessor"
+);
+assert.throws(() => resolveActiveRole({state:"ready_for_qa",work_unit:{roles:selectedRoles},role_details:{cr:{status:"passed"},qa:{status:"running"}}}, selectedRoles), /role_details.dev is required/, "missing historical role status must be rejected");
 renderWorkflowMotion(laneRoot, [], null, "planned");
 assert.equal(laneFrame.hidden, true, "an empty role selection must not show an empty frame");
 assert.equal(laneFrame.running, false);
@@ -191,14 +213,19 @@ function selectionNode(tagName) {
     setAttribute(name, value) { this.attributes[name] = value; } };
 }
 context.document = { createElement: selectionNode };
-const selection = selectionNode("dd"), selectionRoot = { querySelector: () => selection };
-for (const [summary,count] of [[undefined,1],["",1],["   ",1],["暂无总结",2]]) {
-  renderRootMetadata(selectionRoot,{summary},[],zh); const node=taskSummaryNode(selectionRoot,zh);
-  assert.equal(node.children.length,count,"missing content leaves only the title; explicit literal content remains valid");
-  assert.equal(node.children[0].textContent,"任务总结");
-  if (count===2) assert.equal(node.children[1].children[1].textContent,"暂无总结");
+const selection = selectionNode("dd"), metadataNodes = new Map(["target", "task_type", "role_selection_reason"].map(name => [`[data-sc-field="${name}"]`, selectionNode("dd")]));
+const selectionRoot = { querySelector: selector => selector === "[data-sc-selected-roles]" ? selection : metadataNodes.get(selector) };
+for (const summaryText of [undefined,"","   "]) {
+  renderRootMetadata(selectionRoot,{summary:summaryText},[],zh);
+  assert.equal(taskSummaryNode(selectionRoot,zh), null, "missing or blank summary data must not create a summary region");
 }
-for (const [selected, text] of [[[], "尚未选择"], [["cr"], "CR"], [["cr", "dev", "qa"], "CR → DEV → QA"], [["req", "dev", "cr", "qa"], "REQ → DEV → CR → QA"], [[], "尚未选择"]]) {
+renderRootMetadata(selectionRoot,{summary:"暂无总结"},[],zh);
+const explicitSummary=taskSummaryNode(selectionRoot,zh);
+assert.ok(explicitSummary, "an authored summary creates the summary region");
+assert.equal(explicitSummary.children.length,2);
+assert.equal(explicitSummary.children[0].textContent,"任务总结");
+assert.equal(explicitSummary.children[1].children[1].textContent,"暂无总结");
+for (const [selected, text] of [[[], ""], [["cr"], "CR"], [["cr", "dev", "qa"], "CR → DEV → QA"], [["req", "dev", "cr", "qa"], "REQ → DEV → CR → QA"], [[], ""]]) {
   const work = { roles: selected, summary: "保留结果", next_action: "权威下一步" }, before = JSON.stringify(work);
   renderRootMetadata(selectionRoot, work, selected, zh);
   assert.equal(selection.textContent, text, "selection must retain the declared role order and clear stale nodes");
@@ -221,29 +248,30 @@ assert.doesNotMatch(appTemplate, /data-sc-task-summary|sc-task-view__task-summar
 assert.ok(appTemplate.includes(".sc-task-view.is-finished .sc-task-view__role-preview { grid-template-rows:minmax(0,1fr); }"), "completed summaries and role previews must share a single grid row at every width");
 assert.ok(appTemplate.includes(".sc-task-view.is-finished .sc-task-view__role-preview > .sc-task-view__file-activity { display:none; }"), "completed previews must not regain an empty file strip when a role is hovered");
 assert.doesNotMatch(appTemplate, /is-showing-summary[^}]*\{[^}]*(?:grid-template-rows|padding-bottom)|@media[^}]*is-finished[^}]*grid-template-rows/, "summary switching must not change grid tracks or compensate for scaled file strip borders");
-assert.match(appTemplate, /replaceChildren\(\.\.\.\(root\.__scSummaryInPreview\?\[taskSummaryNode\(root,copy\)\]:\[\]\)\)/, "only a finished task without selected running roles may populate the summary");
-assert.match(appTemplate, /finishedStatuses\.has\(normalizedStatus\(state\)\)\|\|asObject\(work\)\.execution_finished===true/, "explicit execution completion must expose a conclusion for any workflow result");
-assert.match(appTemplate, /const result=data\.result\|\|root\.__scConclusionFallback\|\|""/, "missing summaries must display a status conclusion when the execution has ended");
+  assert.match(appTemplate, /const summary=root\.__scSummaryInPreview\?taskSummaryNode\(root,copy\):null/, "only supplied summary data may populate the summary");
+assert.match(appTemplate, /finishedStatuses\.has\(normalizedStatus\(state\)\)\|\|work\.execution_finished===true/, "explicit execution completion must expose a conclusion for any workflow result");
+assert.match(appTemplate, /\[\[copy\.result,data\.result\],\[copy\.verified,data\.verified\],\[copy\.notes,data\.notes\]\]/, "summary must use only supplied snapshot fields");
 assert.doesNotMatch(appTemplate, /任务上下文|data-sc-context-panel|sc-task-view__context-panel/, "the task context panel must be removed from the view");
 assert.doesNotMatch(appTemplate, /SC TASK FLOW|<h2\b/, "the redundant visual task-flow title must not render");
 assert.match(appTemplate, /<dl class="sc-task-view__metadata">[\s\S]*?<dt data-sc-copy="taskType"><\/dt><dd data-sc-field="task_type">[\s\S]*?<dt data-sc-copy="roles"><\/dt><dd data-sc-selected-roles>[\s\S]*?<dt data-sc-copy="roleReason"><\/dt><dd data-sc-field="role_selection_reason">/, "required task metadata must remain in the stable label-value list");
 assert.match(appTemplate, /data-sc-metric="task-elapsed"/, "task metadata must expose measured elapsed time");
-assert.doesNotMatch(appTemplate, /task-tokens|total_tokens|Token|formatTokens/, "task and role cards must not render or format token usage");
+
 assert.match(appTemplate,/data-sc-git[\s\S]*?data-sc-telemetry[\s\S]*?data-sc-request-icon[\s\S]*?data-sc-field="state"/,"branch metadata precedes optional usage and Wi-Fi indicators while status remains in the top bar");
 assert.match(appTemplate,/const TELEMETRY_WINDOW_MS=3600000/,"context freshness and event counts use a fixed 60-minute window");
 assert.match(appTemplate, /request_samples[\s\S]*?final_disconnect_at_ms/, "read complete request samples and explicit disconnect evidence");
-assert.match(appTemplate,/data-state="unknown"/,"no event records must retain the neutral network state");
+assert.match(appTemplate,/class="sc-task-view__request-pack" data-sc-request-pack hidden/,"request status must stay absent until telemetry supplies an observation");
+assert.doesNotMatch(appTemplate,/data-state="unknown"/,"the template must not synthesize a network state before telemetry arrives");
 assert.match(appTemplate, /过去 60 分钟内已观测.*样本不足/, "disclose observation window and incomplete samples");
 assert.doesNotMatch(appTemplate,/sc-task-view__request-(?:track|mark)|relay-line|usage-ring/,"the header must not add a second event chart or context ring");
 assert.match(appTemplate, /function formatElapsed\(value,\[[^\]]+\]\)/, "elapsed time must use a deterministic formatter with localized units");
 assert.match(appTemplate, /const validMetric=value=>Number\.isSafeInteger\(value\)&&value>=0/, "metrics must reject missing, fractional and negative values");
 assert.match(appTemplate, /elapsed\.className="sc-task-view__role-elapsed"/, "completed role elapsed must render inside its role card");
 assert.doesNotMatch(appTemplate, /data-sc-preview-role|data-sc-preview-state|data-sc-preview-metrics|sc-task-view__preview-heading|sc-task-view__preview-identity|sc-task-view__role-metrics/, "the detail preview must not retain its removed header or duplicate metrics");
-assert.match(appTemplate, /function renderTaskMetrics\(root,work,state,copy\) \{[^}]*const finished=finishedStatuses\.has\(normalizedStatus\(state\)\);/, "task elapsed visibility must follow the task's terminal status");
+assert.match(appTemplate, /function renderTaskMetrics\(root,work,state,copy\) \{[^}]*const visible=finishedStatuses\.has\(normalizedStatus\(state\)\)&&hasElapsed;/, "task elapsed must render only when supplied and the task is terminal");
 assert.match(appTemplate, /root\.__scSummaryInPreview=summaryInPreview;\s*renderTaskMetrics\(root,work,state,copy\);/, "task metrics must be refreshed on every snapshot with its current status");
 if (skill) assert.match(workUnitExample, /^  metrics:.*elapsed_ms/m, "snapshot example must nest elapsed time as a direct work_unit field");
 assert.doesNotMatch(snapshotExample, /\nwork_unit\.metrics:/, "snapshot example must not document task metrics as a root-level dotted key");
-assertSkillMatch(/role_details:\s+# 可选，以 req\/dev\/cr\/qa 为键[\s\S]*?metrics:.*elapsed_ms/, "snapshot contract must document role elapsed time");
+assertSkillMatch(/role_details:\s+#[^\r\n]*[\s\S]*?metrics:.*elapsed_ms/, "snapshot contract must document role elapsed time");
 assertSkillMatch(/服务端.*累计/, "the server must own elapsed time accumulation");
 assertSkillMatch(/视图不得自行计时(?:、|或)推算/, "view must not invent elapsed time");
 assertSkillMatch(/work_unit\.roles` 只列本轮实际执行的角色，不沿用历史工作单元的角色链/, "role selection must be scoped to the current work unit");
@@ -257,7 +285,7 @@ assert.match(appTemplate, /\.sc-task-view__metadata \{[^}]*grid-template-columns
 assert.match(appTemplate, /\.sc-task-view__metadata dd \{[^}]*min-width:0;[^}]*margin:0;[^}]*overflow-wrap:anywhere/, "long metadata values must stay inside the value column");
 assert.doesNotMatch(appTemplate, /sc-task-view__eyebrow|data-sc-field="project_name"|data-sc-field="view_id"|SURVEY CORPS \/|view_id:input\.view_id/, "the top metadata row and its project/view identifiers must not render");
 assert.doesNotMatch(appTemplate, /SC \/ WORK UNIT/, "the work unit eyebrow must not render");
-assert.match(appTemplate, /\.sc-task-view__topbar \{[^}]*grid-template-columns:minmax\(0,1fr\) auto;[^}]*align-items:start/, "the top row must reserve a wrapping Git column and an independent right status column");
+assert.match(appTemplate, /\.sc-task-view__topbar \{[^}]*grid-template-columns:minmax\(0,1fr\) fit-content\(75%\);[^}]*align-items:start/, "the top row must reserve a wrapping Git column and an independent right status column");
 assert.match(appTemplate, /\.sc-task-view__status \{[^}]*grid-column:2; justify-self:end/, "the status must remain on the right even without Git metadata");
 assert.match(appTemplate, /\.sc-task-view__status \{[^}]*font-size:33[.]8px; line-height:31[.]2px;/, "the global status must use 33.8px type without increasing its fixed 31.2px line height");
 assert.match(appTemplate, /\.sc-task-view__status \{[^}]*padding:6px 12px;/, "ordinary status must retain the original layout space using padding alone");
@@ -268,9 +296,10 @@ assert.match(appTemplate, /bindRoleRipple\(root\);\s*renderRoles\(root,/, "snaps
 assert.match(appTemplate, /<span class="sc-task-view__status" data-sc-field="state" aria-live="polite"><\/span>/, "the renderer must populate the live region with the current localized status");
 assert.match(appTemplate, /data-sc-field="state" aria-live="polite">[^<]*<\/span>[\s\S]*?<\/div>[\s\S]*?header-controls/, "debug controls must remain outside the Git and status row");
 assert.match(appTemplate, /<details class="sc-task-view__project-mcps" data-sc-project-mcps hidden>[\s\S]*?data-sc-copy="projectMcp"[\s\S]*?data-sc-project-mcp-list/, "project MCP names must render as a default-collapsed left header section with a localized title");
-assert.match(appTemplate, /function renderProjectMcps\(root,work\)[\s\S]*?work\.project_mcps[\s\S]*?section\.hidden=!mcps\.length[\s\S]*?list\.replaceChildren\(\.\.\.listItems\(mcps\)\)/, "project MCPs must be supplied by the snapshot, hidden when absent, and rendered as text only");
+assert.match(appTemplate, /function renderProjectMcps\(root,work\)[\s\S]*?work\.project_mcps[\s\S]*?section\.hidden=true[\s\S]*?list\.replaceChildren\(\.\.\.listItems\(mcps\)\)/, "project MCPs must be supplied by the snapshot, hidden when absent, and rendered as text only");
 assert.match(appTemplate, /function textElement\(tag,text\)[\s\S]*?node\.textContent=text[\s\S]*?const listItems=values=>values\.map\(text=>textElement\("li",text\)\)/, "shared text and list helpers must preserve literal output");
-assert.match(appTemplate, /projectMcpName=value=>\{ const name=optionalText\(value\)\.toLowerCase\(\); return \/\^\[a-z\]/, "project MCP names must be normalized and restricted to safe identifiers");
+assert.ok(appTemplate.includes('if (!/^[a-z][a-z0-9._-]{0,63}$/i.test(name)) throw new TypeError("Task view project MCP name is invalid");'), "project MCP names must retain supplied case and reject unsafe identifiers");
+assert.doesNotMatch(appTemplate, /new Set\(work\.project_mcps|navigator\.onLine|requestStatusByPack|refreshRequestStatuses/, "the renderer must preserve listed MCPs and use current snapshot telemetry only");
 assertSkillMatch(/project_mcps: \[\].*当前项目已生效的 MCP 名称/, "snapshot contract must declare explicit project MCP names");
 assertTaskViewMatch(/不猜测或读取本机项目配置/, "project MCP display must not scan local host configuration");
 assert.doesNotMatch(appTemplate, /@media \(max-width:560px\)[^\r\n]*\.sc-task-view__(?:header|topbar) \{/, "narrow screens must retain the same two-column Git and status layout");
@@ -282,39 +311,38 @@ assert.match(appTemplate, /data-sc-play-animation[^>]*\bhidden\b/, "animation re
 assert.doesNotMatch(appTemplate, /data-sc-subskill|data-sc-preview-subskill|sc-task-view__subskills|sc-task-view__size-subskill|subskillNode|renderSubskills|syncPreviewSubskills/, "detail views must not retain removed subskill DOM, controls or mirror logic");
 assert.doesNotMatch(appTemplate, /data-sc-subskill-submit|data-sc-subskill-approve|data-sc-subskill-choice/, "subskill records must not imply a reply or approval channel");
 assert.doesNotMatch(appTemplate, /data-sc-tree-gate|回到 SC|data-sc-state-reference|sc-task-view__console|data-sc-events|Session log/, "nonessential or post-QA views must not be rendered");
-assert.match(appTemplate, /const active=selectedRoles\.filter/, "activity must be resolved only from selected roles");
+assert.match(workflowPolicy, /active = selected\.filter\(role => details\[role\]\.status === "running"\)/, "activity must be resolved only from selected roles");
 assert.match(appTemplate, /node\.open=role===openRole/, "role expansion must follow the preserved or newly resolved open role");
 assert.match(appTemplate, /const active=role===activeRole/, "role cards must compare against one resolved active role");
 assert.match(appTemplate, /querySelectorAll\("details\[data-sc-role\]\[open\]"\).*if \(node!==opened\) node\.open=false/, "opening one role must close every other role");
 assert.match(appTemplate, /userOpenRole=root\.querySelector\("details\[data-sc-role\]\[open\]"\)\?\.dataset\.scRole/, "rerender must capture the user's currently open role before replacing nodes");
-assert.match(appTemplate, /sameView&&root\.__scResolvedActiveRole===activeRole&&\(userOpenRole===undefined\|\|selectedRoles\.includes\(userOpenRole\)\)\?userOpenRole:activeRole/, "only the same task and active role may preserve a still-valid manual selection");
-assert.match(appTemplate, /root\.__scResolvedActiveRole=activeRole/, "rerender must remember the resolved active role for the next snapshot");
+assert.match(appTemplate, /sameView&&selectedRoles\.includes\(userOpenRole\)\?userOpenRole:null/, "only a still-selected user-opened role may remain expanded");
+assert.doesNotMatch(appTemplate, /__scResolvedActiveRole/, "the renderer must not retain a resolved active role between snapshots");
 assert.doesNotMatch(appTemplate, /const stateRole=/, "task state must never supply a fallback active role");
 // SC validation regressions: terminal activity, ordered progress and scoped test-asset repair.
 const repairInput={state:"cr_blocked",work_unit:{roles:["cr","dev","qa"],work_unit_id:"repair",reference_version:"v1"},role_details:{cr:{status:"blocked",blocker_type:"test_assets"},dev:{status:"passed"},qa:{status:"running"}},handoffs:[{from:"cr",to:"qa",state:"cr_blocked",handoff_result:"accepted",work_unit_id:"repair",reference_version:"v1",files:["test.js"],decision:"Repair asset only",next_action:"CR review before testing"}]};
-const activity=input=>resolveActiveRole(input.role_details,input.state,input.work_unit.roles,input);
+const activity=input=>resolveActiveRole(input,input.work_unit.roles);
 assert.equal(activity(repairInput),"qa","a bound test-asset repair may run without formal-test permission");
-for(const mutate of [v=>{v.handoffs=[];},v=>{v.handoffs[0].reference_version="old";},v=>{v.role_details.cr.blocker_type="bug";}]){const value=structuredClone(repairInput);mutate(value);assert.equal(activity(value),null,"incomplete repair authority must not animate QA");}
-assert.equal(activity({state:"dev_in_progress",work_unit:{roles:["cr","dev"]},role_details:{cr:{status:"pending"},dev:{status:"running"}}}),null,"an explicit pending predecessor cannot be skipped");
-for(const [state,label] of [["passed","任务完成"],["qa_success","任务完成"],["skipped","已跳过"]]){assert.equal(chineseStateText(state),label);assert.equal(resolveActiveRole(validDetails,state,selectedRoles),null,"terminal state must suppress stale running activity");}
+for(const mutate of [v=>{v.handoffs=[];},v=>{v.handoffs[0].reference_version="old";},v=>{v.role_details.cr.blocker_type="bug";}]){const value=structuredClone(repairInput);mutate(value);assert.throws(()=>activity(value),/QA can run only when selected CR has passed/,"invalid repair authority must reject the snapshot");}
+assert.throws(()=>activity({state:"dev_in_progress",work_unit:{roles:["cr","dev"]},role_details:{cr:{status:"pending"},dev:{status:"running"}}}),/preceding role cr/,"an explicit pending predecessor cannot be skipped");
+for(const [state,label] of [["passed","任务完成"],["qa_success","任务完成"],["skipped","已跳过"]]){assert.equal(featureStatus(state),"功能开发 · "+label);assert.throws(()=>resolveActiveRole({state,work_unit:{roles:selectedRoles},role_details:validDetails},selectedRoles),/cannot retain a running role/,"terminal state cannot suppress stale running activity");}
 assertSkillMatch(/CR 未通过时 QA 保持 .pending.*独立测试资产限定返修可启动/,"only scoped asset repair may precede CR approval");
 for (const [state, label, tone] of [["paused", "已暂停", "waiting"], ["waiting", "等待中", "waiting"], ["failed", "失败", "danger"], ["cancelled", "已取消", "pending"], ["canceled", "已取消", "pending"], ["complete", "任务完成", "passed"], ["done", "任务完成", "passed"], ["successful", "任务完成", "passed"]]) {
-  assert.equal(chineseStateText(state), label, `${state} must display its supported global state label`);
+  assert.equal(featureStatus(state), "功能开发 · "+label, `${state} must display its supported global state label`);
   assert.equal(stateClass(state), `sc-task-view__state--${tone}`, `${state} must use its supported global state tone`);
 }
 assert.doesNotMatch(appTemplate, /roleStatusLabels|roleStatusTones|isActiveRoleStatus|roleStatusLabel|roleStatusTone/, "obsolete role-state helper layers must remain removed");
-assert.equal(chineseStateText("ready_for_cr"), "审查阶段", "CR phase label must not imply waiting while CR is running");
-assert.equal(chineseStateText("ready_for_qa"), "测试阶段", "QA phase label must not imply waiting while QA is running");
 
 const statusRenderCases = [];
 function assertTaskStatus(input, expected, locale = "zh-CN") {
-  const selected = input.work_unit?.roles || [];
-  const active = resolveActiveRole(input.role_details || {}, input.state, selected, input);
+  input = {...input, work_unit:testWorkUnit(input.work_unit)};
+  const selected = input.work_unit.roles;
+  const active = resolveActiveRole(input, selected);
   const before = JSON.stringify(input);
   const result = taskStatus(input, locale, selected, active);
-  assert.equal(result.label, expected);
+  assert.equal(result, expected);
   assert.equal(JSON.stringify(input), before, "status presentation must preserve the authoritative snapshot");
-  statusRenderCases.push({ input: structuredClone(input), expected, locale });
+  statusRenderCases.push({ input: { view_id: "status-test", ...structuredClone(input) }, expected, locale });
 }
 for (const [mode, implementation, englishMode, englishImplementation] of [
   ["功能开发", "开发中", "Feature development", "In development"],
@@ -328,7 +356,7 @@ for (const [mode, implementation, englishMode, englishImplementation] of [
     ["ready_for_cr", mode === "优化" ? "优化复审中" : "审查中"],
     ["ready_for_qa", "测试中"], ["qa_passed", "完成核验中"], ["workflow_ready", "任务完成"],
   ]) {
-    assertTaskStatus({ state, work_unit: { task_type: mode, roles: ["dev", "cr", "qa"] }, role_details: { dev: { status: "passed" } } }, `${mode} · ${phase}`);
+    assertTaskStatus({ state, work_unit: { task_type: mode, roles: ["dev", "cr", "qa"] }, role_details: { dev: { status: "passed" }, cr: { status: "passed" }, qa: { status: "passed" } } }, `${mode} · ${phase}`);
   }
   assertTaskStatus({ state: "dev_in_progress", work_unit: { task_type: mode, roles: ["dev"] }, role_details: { dev: { status: "running" } } }, `${englishMode} · ${englishImplementation}`, "en");
 }
@@ -338,35 +366,38 @@ for (const [status, phase] of [["pending", "待开始"], ["running", "澄清中"
 assertTaskStatus({ state: "planned", work_unit: { task_type: "需求澄清", roles: ["req"] }, role_details: { req: { status: "running" } } }, "Requirements clarification · Clarifying", "en");
 assertTaskStatus({ state: "workflow_ready", work_unit: { task_type: "需求澄清", roles: ["req"] }, role_details: { req: { status: "passed" } } }, "需求澄清 · 任务完成");
 assertTaskStatus({ state: "planned", work_unit: { task_type: "需求澄清", roles: [] }, role_details: { req: { status: "passed" } } }, "需求澄清 · 待开始");
-for (const [devStatus, phase] of [["pending", "优化建项中"], ["passed", "优化复审中"], [undefined, "审查中"]]) {
-  assertTaskStatus({ state: "ready_for_cr", work_unit: { task_type: "优化", roles: ["cr", "dev", "qa"] }, role_details: { cr: { status: "running" }, dev: { status: devStatus } } }, `优化 · ${phase}`);
+for (const [devStatus, phase] of [["pending", "优化建项中"], ["passed", "优化复审中"]]) {
+  assertTaskStatus({ state: "ready_for_cr", work_unit: { task_type: "优化", roles: ["cr", "dev", "qa"] }, role_details: { cr: { status: "running" }, dev: { status: devStatus }, qa: { status: "pending" } } }, `优化 · ${phase}`);
 }
-assertTaskStatus({ state: "ready_for_cr", work_unit: { task_type: "优化", roles: ["cr"] }, role_details: { dev: { status: "passed" } } }, "优化 · 审查中");
+for (const devStatus of ["running", "blocked", "needs_user_confirm"]) {
+  assert.throws(() => taskStatus({ state: "ready_for_cr", work_unit: { task_type: "优化", roles: ["cr", "dev", "qa"] }, role_details: { cr: { status: "running" }, dev: { status: devStatus }, qa: { status: "pending" } } }, "zh-CN", ["cr", "dev", "qa"], "cr"), /optimization review requires DEV pending or passed/);
+}
+assert.throws(() => assertTaskStatus({ state: "ready_for_cr", work_unit: { task_type: "优化", roles: ["cr", "dev", "qa"] }, role_details: { cr: { status: "running" }, dev: {}, qa: { status: "pending" } } }, ""), /role_details.dev.status/);
+assertTaskStatus({ state: "ready_for_cr", work_unit: { task_type: "优化", roles: ["cr"] }, role_details: { cr: { status: "running" }, dev: { status: "passed" } } }, "优化 · 审查中");
 for (const [state, pendingRole, phase] of [["ready_for_cr", "cr", "审查中"], ["ready_for_qa", "qa", "测试中"]]) {
   assertTaskStatus({ state, work_unit: { task_type: "缺陷修复", roles: [pendingRole] }, role_details: { [pendingRole]: { status: "pending" } } }, `缺陷修复 · ${phase}`);
 }
-for (const task_type of [undefined, null, [], {}, 42, "", "旧修复任务", "缺陷修复 extra", "constructor", "__proto__", "<img src=x onerror=alert(1)>"]) {
-  assertTaskStatus({ state: "ready_for_cr", work_unit: { task_type, roles: [] } }, "审查阶段");
+assert.throws(() => taskStatus({ state: "ready_for_cr", work_unit: { roles: [] } }, "zh-CN", [], null), /supported task_type/);
+for (const task_type of [null, [], ["功能开发"], {}, 42, "", "旧修复任务", "缺陷修复 extra", "constructor", "__proto__", "<img src=x onerror=alert(1)>"]) {
+  assert.throws(() => taskStatus({ state: "ready_for_cr", work_unit: { task_type } }, "zh-CN", [], null), /supported task_type/);
 }
-assertTaskStatus({ state: "dev_in_progress", work_unit: { task_type: "  缺陷修复  ", roles: [] } }, "缺陷修复 · 修复中");
-assertTaskStatus({ state: "completed" }, "任务完成");
-assertTaskStatus({}, "未知状态");
+assertTaskStatus({ state: "dev_in_progress", work_unit: { task_type: "缺陷修复", roles: [] } }, "缺陷修复 · 修复中");
+assert.throws(() => taskStatus({work_unit:testWorkUnit({roles:[]})}, "zh-CN", [], null), /supported task state/);
 for (const [state, phase] of [
   ["needs_user_confirm", "等待用户确认"], ["paused", "已暂停"], ["waiting", "等待中"],
   ["blocked", "已阻断"], ["cancelled", "已取消"], ["failed", "失败"],
   ["needs_revision", "需要修订"], ["needs_revalidation", "需要重新验证"],
   ["cr_blocked", "审查阻断"], ["qa_failed", "测试失败"], ["qa_conditional", "测试条件通过"],
-  ["obsolete_state", "未知状态"],
 ]) {
   assertTaskStatus({ state, work_unit: { task_type: "受控重构", roles: [] } }, `受控重构 · ${phase}`);
 }
+assert.throws(() => assertTaskStatus({ state: "obsolete_state", work_unit: { task_type: "受控重构", roles: [] } }, ""), /supported task state/);
 for (const state of ["passed", "completed", "complete", "done", "success", "successful", "succeeded", "qa_success", "workflow_ready"]) {
-  assert.equal(chineseStateText(state), "任务完成");
-  assert.equal(stateText(state, "en"), "Task complete");
+  assert.equal(featureStatus(state, "en"), "Feature development · Task complete");
   assert.equal(stateClass(state), "sc-task-view__state--passed");
   assertTaskStatus({ state, work_unit: { task_type: "功能开发", roles: [] } }, "功能开发 · 任务完成");
 }
-assert.equal(chineseStateText("qa_passed"), "完成核验中");
+assert.equal(featureStatus("qa_passed"), "功能开发 · 完成核验中");
 assertTaskStatus({ state: "qa_passed", work_unit: { task_type: "功能开发", roles: [] } }, "Feature development · Verifying completion", "en");
 assertTaskStatus({ state: "cr_blocked", work_unit: { task_type: "缺陷修复", roles: [], execution_finished: true } }, "缺陷修复 · 审查阻断");
 const assetRepairStatus = structuredClone(repairInput);
@@ -374,7 +405,7 @@ assetRepairStatus.work_unit.task_type = "缺陷修复";
 assertTaskStatus(assetRepairStatus, "缺陷修复 · 返修中");
 const unboundRepairStatus = structuredClone(assetRepairStatus);
 unboundRepairStatus.handoffs = [];
-assertTaskStatus(unboundRepairStatus, "缺陷修复 · 审查阻断");
+assert.throws(() => assertTaskStatus(unboundRepairStatus, ""), /QA can run only when selected CR has passed/, "an unbound active QA snapshot must be rejected instead of rendered with a generic blocked status");
 for (const state of ["qa_failed", "qa_conditional"]) {
   const repair = structuredClone(assetRepairStatus);
   repair.state = state;
@@ -383,7 +414,7 @@ for (const state of ["qa_failed", "qa_conditional"]) {
   Object.assign(repair.handoffs[0], { from: "qa", to: "dev", state });
   assertTaskStatus(repair, "缺陷修复 · 返修中");
   repair.handoffs = [];
-  assertTaskStatus(repair, state === "qa_failed" ? "缺陷修复 · 测试失败" : "缺陷修复 · 测试条件通过");
+  assert.throws(() => assertTaskStatus(repair, ""), /QA rework requires a scoped accepted handoff/, "unscoped QA rework must be rejected instead of rendered with a generic state label");
 }
 
 // Keep the public renderer's status path intact while isolating unrelated panel DOM work.
@@ -394,7 +425,8 @@ const isolatedStatusDependencies = [
 ];
 class StatusRoot {
   constructor() {
-    this.status = { textContent: "", className: "", toggleAttribute(name, value) { assert.equal(name, "data-sc-mode"); this.mode = value; } };
+    this.hidden = true;
+    this.status = { textContent: "", className: "" };
     this.classList = { toggle() {} };
   }
   matches() { return true; }
@@ -412,26 +444,38 @@ vm.runInNewContext(statusRenderScript, statusRenderContext, { timeout: 1000 });
 const statusRoot = new StatusRoot();
 for (const { input, expected, locale } of statusRenderCases) {
   const before = JSON.stringify(input);
-  statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, input, { systemLocale: locale });
+  const renderInput = JSON.parse(JSON.stringify(input));
+  statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, renderInput, { systemLocale: locale });
   assert.equal(statusRoot.status.textContent, expected, "the public renderer must use the resolved mode and phase");
-  assert.equal(statusRoot.status.mode, expected.includes(" · "), "legacy snapshots must clear a previously rendered mode attribute");
   assert.equal(JSON.stringify(input), before, "the public renderer must preserve snapshot state and role details");
 }
-statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, { state: "workflow_ready", work_unit: { task_type: "受控重构", roles: "DEV" }, role_details: { dev: { status: "passed" } } }, { systemLocale: "zh-CN" });
-assert.equal(statusRoot.status.textContent, "受控重构 · 任务完成", "scalar role lists must still use the normal render entry point");
-assert.equal(statusRoot.status.className, "sc-task-view__status sc-task-view__state--passed");
-assert.match(appTemplate, /\.sc-task-view__status\[data-sc-mode\][^}]*white-space:normal; overflow-wrap:anywhere/, "mode statuses must wrap within the shared topbar column");
+statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, { view_id: "valid-terminal", state: "workflow_ready", work_unit: testWorkUnit({ roles: [] }) }, { systemLocale: "zh-CN" });
+assert.equal(statusRoot.status.className, "sc-task-view__status sc-task-view__state--passed", "a valid terminal snapshot receives its semantic status class");
+const validDomState = { text: statusRoot.status.textContent, className: statusRoot.status.className };
+assert.throws(() => statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, { view_id: "bad", state: "workflow_ready", work_unit: testWorkUnit({ task_type: "受控重构", roles: "DEV" }), role_details: { dev: { status: "passed" } } }, { systemLocale: "zh-CN" }), /snapshot\/work_unit\/roles must be array/);
+assert.throws(() => statusRenderContext.window.renderSurveyCorpsTaskView(new StatusRoot(), { view_id: "missing-role", state: "workflow_ready", work_unit: testWorkUnit({ roles: ["dev"] }) }, { systemLocale: "zh-CN" }), /role_details/, "selected role details must be supplied");
+assert.throws(() => statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, { view_id: "missing-locale", state: "workflow_ready", work_unit: testWorkUnit({ roles: [] }) }, {}), /supported system locale/);
+const missingType = testWorkUnit({ roles: [] });
+delete missingType.task_type;
+assert.throws(() => statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, { view_id: "valid-terminal", state: "workflow_ready", work_unit: missingType }, { systemLocale: "zh-CN" }), /task_type/);
+for (const task_type of [null, [], {}, 42]) {
+  assert.throws(() => statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, { view_id: "invalid-task-type", state: "workflow_ready", work_unit: testWorkUnit({ task_type, roles: [] }) }, { systemLocale: "zh-CN" }), /task_type must be string/);
+}
+assert.throws(() => statusRenderContext.window.renderSurveyCorpsTaskView(statusRoot, { view_id: "unsupported-task-type", state: "workflow_ready", work_unit: testWorkUnit({ task_type: "未知任务", roles: [] }) }, { systemLocale: "zh-CN" }), /task_type must be equal to one of the allowed values/);
+assert.deepEqual({ text: statusRoot.status.textContent, className: statusRoot.status.className }, validDomState, "rejected renderer inputs must leave the previous DOM untouched");
+assert.match(appTemplate, /\.sc-task-view__status \{[^}]*white-space:normal; overflow-wrap:anywhere/, "mode statuses must wrap within the shared topbar column");
 
 assert.match(appTemplate, /detailField\(body,copy\.summary,detail\.summary\).*detailField\(body,copy\.evidence,detail\.evidence\).*detailField\(body,copy\.risks,detail\.risks\)/s, "role cards retain summary, evidence and risks");
 assert.doesNotMatch(appTemplate, /detailField\(body,"下一步"/, "role details must omit the next-action field on desktop and narrow screens");
 assert.doesNotMatch(appTemplate, /\["下一步",data\.next\]|next:stringList\(work\.next_action\)/, "task summaries must omit the complete next-action section and its presentation data");
-assert.match(appTemplate, /\[\[copy\.result,result\],\[copy\.verified,data\.verified\|\|\[\]\],\[copy\.notes,data\.notes\|\|\[\]\]\]/, "task summaries retain result, verified scope and notes");
+assert.match(appTemplate, /\[\[copy\.result,data\.result\],\[copy\.verified,data\.verified\],\[copy\.notes,data\.notes\]\]/, "task summaries retain only supplied result, verified scope and notes");
 assert.match(appTemplate, /\.sc-task-view__role-subskill \{[^}]*min-height:1\.6em;[^}]*overflow:hidden;[^}]*text-overflow:ellipsis;[^}]*white-space:nowrap/, "each subskill name retains a clipped single-line row");
 assert.match(appTemplate, /function selectRoleSubskills\(role,value,active\)/, "left-card subskill lists stay independent of detail DOM");
-assert.match(appTemplate, /skill\.title=skill\.textContent=selectedSkill\?\.name\|\|""/, "each subskill name exposes its full value in a tooltip");
-assert.match(appTemplate, /for \(const selectedSkill of skills\.length\?skills:\[null\]\)/, "unique valid names render in order with one blank row only when no records exist");
-assert.match(appTemplate, /const skills=new Map\(\)/, "name deduplication preserves first valid occurrence order");
-assert.match(appTemplate, /if \(running\) running\.running=true;\s*return \[\.\.\.skills\.values\(\)\];/, "the last eligible running record marks its one displayed name");
+assert.match(appTemplate, /skill\.title=skill\.textContent=selectedSkill\.name/, "each subskill name exposes its full value in a tooltip");
+assert.match(appTemplate, /for \(const selectedSkill of skills\)/, "only supplied valid subskill records render; no blank placeholder row is generated");
+assert.doesNotMatch(appTemplate, /skills\.length\?skills:\[null\]/, "missing subskills must not create a fallback row");
+assert.match(appTemplate, /return value\.map\(input=>/, "every subskill record is rendered in supplied order");
+assert.doesNotMatch(appTemplate, /const skills=new Map\(\)/, "subskill records are not merged by name");
 assert.doesNotMatch(appTemplate, /data-sc-field="resume_state"|data-sc-state-reference|复验入口/, "minimal UI must not render the state machine or resume_state");
 assertTaskViewMatch(/状态机、复验字段和 `resume_state` 不进入视图/, "task view contract must keep the state machine and resume_state out of the UI");
 assertSkillDoesNotMatch(/needs_revalidation` 时必须展示 `resume_state`/, "skill must not require resume_state rendering");
@@ -456,15 +500,16 @@ assert.match(appTemplate, /html, body, \.sc-task-view, \.sc-task-view \* \{[^}]*
 assert.match(appTemplate, /html::-webkit-scrollbar, body::-webkit-scrollbar, \.sc-task-view::-webkit-scrollbar, \.sc-task-view \*::-webkit-scrollbar \{[^}]*display:none;/, "Chromium and WebKit scrollbar rails must remain invisible");
 const previewState = {
   __scSelectedRoles: ["req", "dev", "cr"],
+  __scRoleDetails: { req: { status: "passed" }, dev: { status: "running" }, cr: { status: "passed" } },
   __scHoveredRole: "req",
   __scFocusedRole: "dev",
-  __scResolvedActiveRole: "cr",
   querySelector: () => ({ contains: () => false }),
 };
 context.document = { activeElement: {} };
 assert.equal(previewRoleFor(previewState), "req", "an unfinished task previews the hovered role first");
+assert.equal(previewRoleFor({ ...previewState, __scClickedRole: "cr" }), "cr", "an explicit click keeps its role in the preview");
 assert.equal(previewRoleFor({ ...previewState, __scHoveredRole: null }), "dev", "focus previews a role without a hovered role");
-assert.equal(previewRoleFor({ ...previewState, __scHoveredRole: null, __scFocusedRole: null }), "cr", "the active role is the unfinished fallback");
+assert.equal(previewRoleFor({ ...previewState, __scHoveredRole: null, __scFocusedRole: null }), null, "no role is previewed without an explicit hover or focus");
 const finishedPreview = { ...previewState, __scSummaryInPreview: true };
 assert.equal(previewRoleFor(finishedPreview), null, "a finished task defaults to its summary despite hover or focus");
 assert.equal(previewRoleFor({ ...finishedPreview, __scClickedRole: "cr" }), "cr", "explicit selection keeps a finished role visible");
@@ -506,9 +551,9 @@ assert.match(appTemplate, /sc-task-view__detail \{ display:grid; gap:16px; paddi
 assert.match(appTemplate, /data-sc-preview-size inert aria-hidden="true"/, "natural-size reserve copies must be inert and absent from the accessible tree");
 assert.match(appTemplate, /sc-task-view__preview-size \{[^}]*visibility:hidden; pointer-events:none/, "size reserve copies must never display or intercept a pointer");
 assert.match(appTemplate, /function cloneRoleDetail\(source\)/, "visible and natural-size detail copies share one clone helper");
-assert.match(appTemplate, /function renderPreviewSize\(root,copy\) \{\s*const finished=root\.__scSummaryInPreview,role=previewRoleFor\(root\);[\s\S]*?const roles=finished\?\(root\.__scSelectedRoles\|\|\[\]\)\.filter\(selected=>root\.__scRoleDetails\?\.\[selected\]\?\.status!=="pending"\):\[role\]\.filter\(Boolean\);/, "finished size reserves must include every non-pending role, while active tasks measure only the current preview");
+assert.match(appTemplate, /function renderPreviewSize\(root,copy\) \{\s*const finished=root\.__scSummaryInPreview,role=previewRoleFor\(root\);[\s\S]*?const roles=finished\?root\.__scSelectedRoles\.filter\(selected=>root\.__scRoleDetails\?\.\[selected\]\?\.status!=="pending"\):\[role\]\.filter\(Boolean\);/, "finished size reserves must include every non-pending role, while active tasks measure only the current preview");
 assert.match(appTemplate, /const copies=roles\.map\(selected=>root\.querySelector\(`\[data-sc-role="\$\{selected\}"\] > \[data-sc-detail-body\]`\)\)\.filter\(Boolean\)\.map\(cloneRoleDetail\);/, "each eligible role contributes its natural-size detail clone");
-assert.match(appTemplate, /if \(finished\) copies\.push\(taskSummaryNode\(root,copy\)\);/, "the finished summary contributes to the shared maximum natural height");
+assert.match(appTemplate, /const summary=finished\?taskSummaryNode\(root,copy\):null;\s*if \(summary\) copies\.push\(summary\);/, "only an authored summary contributes to the finished preview height");
 assert.match(appTemplate, /root\.querySelector\("\[data-sc-preview-size\]"\)\.replaceChildren\(\.\.\.copies\);/, "all size reserves replace the contents of one hidden preview-size container");
 const rolePreviewRenderBody = appTemplate.match(/function renderRolePreview\(root,force=false,preserveFocus=true\) \{([\s\S]*?)\r?\n      \}\r?\n      function bindRolePreview/)?.[1];
 assert.ok(rolePreviewRenderBody, "the shared role preview renderer must remain available for panel identity checks");
@@ -595,10 +640,9 @@ assert.doesNotMatch(appTemplate, /details\[data-sc-role\]:hover \{[^}]*transform
 assert.match(appTemplate, /@keyframes sc-preview-reveal \{ from \{ opacity:0; \} to \{ opacity:1; \} \}/, "preview switching must fade without moving its content");
 assertSkillMatch(/handoff_id/, "the snapshot contract must document stable optional handoff identity");
 
-for (const tone of ["pending", "active", "completed", "passed", "danger", "waiting", "revision", "unknown"]) assert.match(appTemplate, new RegExp(`sc-task-view__state--${tone} \\{[^}]*color:`), `${tone} must define a semantic status color`);
-assert.match(appTemplate, /--unknown:#fff/, "unknown and missing status text must be white");
-assert.match(appTemplate, /\.sc-task-view__empty \{ color:#fff/, "empty placeholders must be white");
-assert.match(appTemplate, /\.sc-task-view__placeholder \{ color:#fff/, "all missing metadata must be white");
+for (const tone of ["pending", "active", "completed", "passed", "danger", "waiting", "revision"]) assert.match(appTemplate, new RegExp(`sc-task-view__state--${tone} \\{[^}]*color:`), `${tone} must define a semantic status color`);
+assert.doesNotMatch(appTemplate, /state--unknown|--unknown|sc-task-view__empty/, "unknown or missing values must not receive placeholder styling");
+assert.doesNotMatch(appTemplate, /\.sc-task-view__placeholder/, "missing metadata must not create styled placeholder rows");
 assert.match(appTemplate, /sc-task-view__connector::before/, "role connectors must retain an explicit vertical stem");
 assert.match(appTemplate, /sc-task-view__connector::after/, "role connectors must render a downward arrowhead");
 assert.match(appTemplate, /sc-task-view__connector::after \{[^}]*border-top:7px solid currentColor/, "connector arrowhead must be a filled downward triangle");
@@ -606,15 +650,16 @@ assert.doesNotMatch(appTemplate, /sc-task-view__progress|role="progressbar"|任�
 assert.match(appTemplate, /--motion-period:1\.8s;/, "persistent motion must share the approved 1.8 second period");
 assert.match(appTemplate, /\.sc-task-view details\[data-sc-role\]\.is-active \{[^}]*border-color:var\(--role-accent\);[^}]*animation:sc-running-pulse var\(--motion-period\) ease-in-out infinite/, "active role cards must retain a visible persistent running animation");
 assert.match(appTemplate, /@keyframes sc-running-pulse/, "the running role animation must be defined");
-assert.equal(chineseStateText("workflow_ready"), "任务完成", "workflow_ready must present completion without changing its state semantics");
+assert.equal(featureStatus("workflow_ready"), "功能开发 · 任务完成", "workflow_ready must present completion without changing its state semantics");
 
-const chineseBrowser = { languages: ["zh-Hant-TW", "en-US"], language: "zh-Hant-TW" };
-assert.equal(resolveLocale("en-GB", chineseBrowser), "en", "supported host preference takes priority");
-assert.equal(resolveLocale("fr-CA", chineseBrowser), "zh-CN", "unsupported host preference falls through to a supported browser language");
-assert.equal(resolveLocale(undefined, { languages: ["es-ES", "en-US", "zh-CN"] }), "en", "browser language order is preserved");
-assert.equal(resolveLocale(undefined, { language: "zh-CN" }), "zh-CN", "single-language hosts use navigator.language");
-assert.equal(resolveLocale("not_a_locale", { languages: ["de-DE"] }), "en", "invalid or unsupported preferences fall back to English");
-assert.equal(stateText("dev_in_progress", "en"), "In development");
-assert.equal(stateText("obsolete_state", "en"), "Unknown status");
+assert.equal(resolveLocale("en-GB"), "en", "an explicitly supported English system locale selects English copy");
+assert.equal(resolveLocale("zh-Hans-CN"), "zh-CN", "an explicitly supported Simplified Chinese locale selects Chinese copy");
+assert.throws(() => resolveLocale("en-CA"), /supported system locale/, "unsupported English regions must not select a fallback copy");
+assert.throws(() => resolveLocale("zh-Hant-TW"), /supported system locale/, "Traditional Chinese must not select Simplified Chinese fallback copy");
+assert.throws(() => resolveLocale("to-String"), /supported system locale/, "inherited object properties must not become locale mappings");
+assert.throws(() => resolveLocale(undefined), /supported system locale/, "missing system locale must not fall back");
+assert.throws(() => resolveLocale("fr-CA"), /supported system locale/, "unsupported system locale must not fall back");
+assert.equal(featureStatus("dev_in_progress", "en"), "Feature development · In development");
+assert.throws(() => featureStatus("obsolete_state", "en"), /supported task state/);
 
 console.log(skill ? "SC minimal task-flow UI contract passed." : "SC minimal task-flow UI contract passed (repository Skill checks skipped outside the source tree).");

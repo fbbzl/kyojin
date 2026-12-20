@@ -25,7 +25,7 @@ const finished = {
   "work_unit": {
     "work_unit_id": "sc-summary-top-gap-20261026",
     "target": "总结收起文件栏，进行中显示完整路径并压缩文件栏加框",
-    "task_type": "总结布局修复",
+    "task_type": "缺陷修复",
     "roles": [
       "dev",
       "cr",
@@ -90,7 +90,7 @@ const finished = {
   }
 };
 // SC-HANDOFF-FILES: retained delivery history must not show labels or disrupt finished iframe exit.
-finished.handoffs = [{ work_unit_id: finished.work_unit.work_unit_id, handoff_id: "pointer:files", from: "dev", to: "cr", handoff_result: "accepted", files: ["D:/workspace/kyojin/skills/survey-corps/mcp-app/assets/sc-task-view.html", "D:/workspace/kyojin/skills/survey-corps/mcp-app/test-ui-behavior.js"] }];
+finished.handoffs = [{ work_unit_id: finished.work_unit.work_unit_id, reference_version: finished.work_unit.reference_version, handoff_id: "pointer:files", state: "ready_for_cr", from: "dev", to: "cr", handoff_result: "accepted", files: ["D:/workspace/kyojin/skills/survey-corps/mcp-app/assets/sc-task-view.html", "D:/workspace/kyojin/skills/survey-corps/mcp-app/test-ui-behavior.js"] }];
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "sc-pointer-exit-qa-"));
 const report = { baseline: process.env.SC_POINTER_BASELINE || "working-tree", errors: [], console: [], cases: [], naturalHeights: [] };
 
@@ -103,7 +103,7 @@ async function fixture(browser, zoom, width = 680, reduced = false, payload = fi
   const frame = await page.locator("iframe").contentFrame();
   await frame.locator("body").evaluate((_, value) => {
     document.documentElement.style.zoom = value.zoom;
-    renderSurveyCorpsTaskView(document.getElementById("root"), value.payload);
+    renderSurveyCorpsTaskView(document.getElementById("root"), value.payload, { systemLocale: "zh-CN" });
     window.measure = () => {
       const view = document.querySelector(".sc-task-view").getBoundingClientRect();
       const panel = document.querySelector("[data-sc-role-preview]").getBoundingClientRect(), doc = document.documentElement;
@@ -272,12 +272,12 @@ async function pointerExit(browser, zoom, width = 680, reduced = false) {
 const running = {
   view_id: "sc-task-view:height-pointer",
   state: "ready_for_qa",
-  work_unit: { work_unit_id: "height-pointer", target: "角色间距与当前详情自然高度", roles: ["cr", "qa"] },
+  work_unit: { work_unit_id: "height-pointer", target: "角色间距与当前详情自然高度", task_type: "功能开发", reference_version: "test:v1", roles: ["cr", "qa"] },
   role_details: {
     cr: { status: "passed", summary: "长审查记录 ".repeat(260), evidence: ["已审查 ".repeat(50)], risks: ["边界检查"] },
     qa: { status: "running", summary: "执行测试", evidence: ["本轮检查"] },
   },
-  handoffs: [{ work_unit_id: "height-pointer", handoff_id: "height:files", from: "cr", to: "qa", handoff_result: "accepted", files: ["XmlSchemaParser.java", "BasicSchemaType.java", "SchemaContext.java", "SchemaSerializer.java", "SchemaView.java", "SchemaSerializerConfiguration.java"] }],
+  handoffs: [{ work_unit_id: "height-pointer", reference_version: "test:v1", handoff_id: "height:files", state: "ready_for_qa", from: "cr", to: "qa", handoff_result: "accepted", files: ["XmlSchemaParser.java", "BasicSchemaType.java", "SchemaContext.java", "SchemaSerializer.java", "SchemaView.java", "SchemaSerializerConfiguration.java"] }],
 };
 
 async function heightSample(frame) {
@@ -311,6 +311,7 @@ function assertNatural(sample, zoom) {
 // SC-HEIGHT-001, P1: six-file handoff, short/long previews, real pointer and keyboard routes.
 async function naturalHeight(browser, zoom, width) {
   const { page, frame } = await fixture(browser, zoom, width, true, running);
+  await frame.locator("[data-sc-role=qa] > summary").hover();
   const short = await heightSample(frame);
   assert.equal(await frame.locator(".sc-task-view__connector-file").count(), 6);
   assert.equal(short.owner, "qa"); assertNatural(short, zoom);
@@ -350,21 +351,27 @@ async function crossPreviewGap(page, frame) {
   await page.mouse.move(panel.x + 8, y, { steps: 5 });
   assert.equal((await heightSample(frame)).owner, "qa", "the pointer can enter the short preview");
   await page.mouse.move(1100, 10, { steps: 5 });
-  assert.equal((await heightSample(frame)).owner, "qa", "iframe exit restores the active role");
+  const exited = await frame.locator("body").evaluate(() => {
+    const root = document.getElementById("root");
+    return { owner: root.__scPreviewRole, text: root.querySelector("[data-sc-preview-body]").textContent };
+  });
+  assert.equal(exited.owner, null, "iframe exit leaves the preview empty without a user-selected role");
+  assert.equal(exited.text, "", "iframe exit does not substitute the active role detail");
 }
 
 // SC-HEIGHT-002, P1: iframe resize, rerender and root reattachment cannot leave the panel detached.
 async function resizeAndLifecycle(page, frame, width, zoom) {
   await page.locator("iframe").evaluate((node, width) => node.style.width = width + "px", width === 960 ? 590 : 960);
   await page.waitForTimeout(80);
+  await frame.locator("[data-sc-role=qa] > summary").hover();
   const resized = await heightSample(frame); assertNatural(resized, zoom);
   await frame.locator("body").evaluate((_, payload) => {
-    renderSurveyCorpsTaskView(document.getElementById("root"), payload);
-    renderSurveyCorpsTaskView(document.getElementById("root"), payload);
+    renderSurveyCorpsTaskView(document.getElementById("root"), payload, { systemLocale: "zh-CN" });
+    renderSurveyCorpsTaskView(document.getElementById("root"), payload, { systemLocale: "zh-CN" });
   }, running);
   assertNatural(await heightSample(frame), zoom);
   await frame.locator("body").evaluate(() => { window.detachedRoot = document.getElementById("root"); detachedRoot.remove(); });
-  await frame.locator("body").evaluate((_, payload) => { document.body.append(detachedRoot); renderSurveyCorpsTaskView(detachedRoot, payload); }, running);
+  await frame.locator("body").evaluate((_, payload) => { document.body.append(detachedRoot); renderSurveyCorpsTaskView(detachedRoot, payload, { systemLocale: "zh-CN" }); }, running);
   assertNatural(await heightSample(frame), zoom);
   return resized;
 }
@@ -373,6 +380,8 @@ async function resizeAndLifecycle(page, frame, width, zoom) {
 async function narrowHeight(browser, zoom) {
   const { page, frame } = await fixture(browser, zoom, 320, true, running);
   assert.equal(await frame.locator("[data-sc-role-preview]").isVisible(), false);
+  assert.equal(await frame.locator("[data-sc-role=qa] > [data-sc-detail-body]").isVisible(), false);
+  await frame.locator("[data-sc-role=qa] > summary").click();
   assert.equal(await frame.locator("[data-sc-role=qa] > [data-sc-detail-body]").isVisible(), true);
   await frame.locator("[data-sc-role=cr] > summary").click();
   assert.equal(await frame.locator("[data-sc-role=cr] > [data-sc-detail-body]").isVisible(), true);
@@ -387,7 +396,10 @@ async function narrowHeight(browser, zoom) {
 async function constrainedHoverAndPending(browser) {
   const pendingPayload = structuredClone(running);
   pendingPayload.view_id = "sc-task-view:hover-pending";
+  pendingPayload.state = "ready_for_cr";
+  pendingPayload.role_details.cr.status = "running";
   pendingPayload.role_details.qa.status = "pending";
+  pendingPayload.handoffs = [];
   const { page, frame } = await fixture(browser, 1, 680, true, pendingPayload);
   await page.locator("iframe").evaluate(node => {
     node.style.height = "260px";
@@ -400,6 +412,7 @@ async function constrainedHoverAndPending(browser) {
     const panel = document.querySelector("[data-sc-role-preview]");
     return {
       owner: root.__scPreviewRole,
+      previewText: root.querySelector("[data-sc-preview-body]").textContent,
       clicked: root.__scClickedRole || null,
       open: [...root.querySelectorAll("details[data-sc-role][open]")].map(node => node.dataset.scRole),
       view: [view.getBoundingClientRect().width, view.getBoundingClientRect().height],
@@ -427,13 +440,21 @@ async function constrainedHoverAndPending(browser) {
   const selected = await sample();
   assert.equal(selected.clicked, "cr", "started role click selects its detail");
   await frame.locator("[data-sc-role=qa] > summary").hover();
+  const pinned = await sample();
+  assert.equal(pinned.owner, "cr", "an explicit click keeps its detail selected over pending-role hover");
+  assert.equal(pinned.previewText, selected.previewText, "pending hover does not replace the explicitly selected detail");
+  assert.equal(pinned.panelVisibility, "visible", "the selected detail keeps its information frame visible");
+  await frame.locator("[data-sc-role=cr] > summary").click();
+  assert.equal((await sample()).clicked, null, "clicking the selected role again clears the pinned preview");
+  await frame.locator("[data-sc-role=qa] > summary").hover();
   await page.waitForTimeout(40);
   const pendingHover = await sample();
-  assert.equal(pendingHover.owner, selected.owner, "pending role does not replace the current detail preview");
+  assert.equal(pendingHover.owner, null, "pending role clears the prior detail preview");
+  assert.equal(pendingHover.previewText, "", "pending role hover does not leave stale detail content in the preview");
   assert.notEqual(pendingHover.owner, "qa", "pending role does not become a detail preview target");
   assert.equal(pendingHover.panelVisibility, "hidden", "pending role hover hides the empty task information frame");
-  assert.deepEqual(pendingHover.panel, selected.panel, "hiding pending preview preserves the panel's reserved layout space");
-  assert.equal(pendingHover.clicked, "cr", "pending hover preserves the started-role selection");
+  assert.ok(pendingHover.panel[1] < selected.panel[1], "clearing the stale preview returns the hidden panel to its content-free height");
+  assert.equal(pendingHover.clicked, null, "pending hover does not create or restore a click selection");
   assert.deepEqual(pendingHover.pendingSummary, { ariaDisabled: "true", tabIndex: -1 }, "pending summary is disabled and excluded from sequential tab order");
   await frame.locator("[data-sc-role=cr] > summary").focus();
   await page.keyboard.press("Tab");
@@ -454,7 +475,8 @@ async function constrainedHoverAndPending(browser) {
   await page.waitForTimeout(40);
   const workspaceGapRestored = await sample();
   assert.equal(workspaceGapRestored.panelVisibility, "visible", "leaving pending card for workspace gap restores the detail frame");
-  assert.equal(workspaceGapRestored.owner, "cr", "workspace gap restores the current started-role detail");
+  assert.equal(workspaceGapRestored.owner, null, "workspace gap does not substitute the current started-role detail");
+  assert.equal(workspaceGapRestored.previewText, "", "workspace gap leaves unselected role detail empty");
 
   await frame.locator("[data-sc-role=qa] > summary").hover();
   const reservedPreview = await frame.locator("[data-sc-role-preview]").evaluate(node => {
@@ -487,7 +509,8 @@ async function constrainedHoverAndPending(browser) {
   assert.ok(Math.abs(pointerLanding.x - reservedPreview.x) < 1 && Math.abs(pointerLanding.y - reservedPreview.y) < 1, "the pointer stays inside the iframe at the reserved preview target");
   const previewAreaRestored = await sample();
   assert.equal(previewAreaRestored.panelVisibility, "visible", "moving over the reserved preview area restores the detail frame");
-  assert.equal(previewAreaRestored.owner, "cr", "reserved preview area restores the current started-role detail");
+  assert.equal(previewAreaRestored.owner, null, "reserved preview area does not substitute the current started-role detail");
+  assert.equal(previewAreaRestored.previewText, "", "reserved preview area leaves unselected role detail empty");
 
   await frame.locator("[data-sc-role=qa] > summary").hover();
   await frame.locator("[data-sc-role=cr] > summary").hover();
@@ -496,17 +519,20 @@ async function constrainedHoverAndPending(browser) {
   assert.equal(nextRoleTakesOver.panelVisibility, "visible", "moving from pending to a started role restores the detail frame");
   assert.equal(nextRoleTakesOver.owner, "cr", "the started role takes over preview after pending hover");
 
+  await frame.locator("[data-sc-role=cr] > summary").click();
+  const beforePendingClick = await sample();
+  assert.equal(beforePendingClick.clicked, "cr", "a started-role click pins its detail before pending interaction checks");
   await frame.locator("[data-sc-role=qa] > summary").click();
   await page.waitForTimeout(40);
   const pendingClick = await sample();
   assert.equal(pendingClick.clicked, "cr", "pending click cannot replace the started-role selection");
-  assert.deepEqual(pendingClick.open, selected.open, "pending click cannot toggle a role details panel");
+  assert.deepEqual(pendingClick.open, beforePendingClick.open, "pending click cannot toggle a role details panel");
   await frame.locator("[data-sc-role=qa] > summary").focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Space");
   const pendingKeyboard = await sample();
   assert.equal(pendingKeyboard.clicked, "cr", "pending Enter and Space cannot select the role");
-  assert.deepEqual(pendingKeyboard.open, selected.open, "pending Enter and Space cannot toggle details");
+  assert.deepEqual(pendingKeyboard.open, beforePendingClick.open, "pending Enter and Space cannot toggle details");
   await frame.locator("[data-sc-role=cr] > summary").hover();
   const restoredPreview = await sample();
   assert.equal(restoredPreview.panelVisibility, "visible", "hovering a started role restores its detail frame");
@@ -537,12 +563,13 @@ async function constrainedHoverAndPending(browser) {
   await frame.locator("[data-sc-role=qa] > summary").hover();
   await page.waitForTimeout(40);
   const pendingHoverAgain = await sample();
-  assert.equal(pendingHoverAgain.panelVisibility, "hidden", "pending hover hides the empty task information frame again");
+  assert.equal(pendingHoverAgain.panelVisibility, "visible", "a pinned role keeps the information frame visible during pending hover");
+  assert.equal(pendingHoverAgain.owner, "cr", "pending hover does not replace the pinned role preview");
   await page.mouse.move(1100, 10, { steps: 5 });
   await page.waitForTimeout(40);
   const pointerExitRestored = await sample();
-  assert.equal(pointerExitRestored.panelVisibility, "visible", "leaving the pending role restores the task information frame");
-  assert.equal(pointerExitRestored.owner, "cr", "leaving the pending role restores the current started-role detail");
+  assert.equal(pointerExitRestored.panelVisibility, "visible", "leaving the pending role preserves the pinned information frame");
+  assert.equal(pointerExitRestored.owner, "cr", "leaving the pending role preserves the pinned preview owner");
   report.constrainedHover = { before, hovered, selected, pendingHover, workspaceGapRestored, previewAreaRestored, nextRoleTakesOver, pendingClick, pendingKeyboard, restoredPreview, startedRoleAcrossGap, pendingHoverAgain, pointerExitRestored };
   await page.close();
 }
@@ -554,13 +581,14 @@ async function readingAndScroll(browser) {
   payload.view_id = "pointer-exit:running"; payload.state = "dev_in_progress";
   payload.role_details.dev = { status: "running", summary: "真实长内容 ".repeat(1200), evidence: ["evidence"], file_activity: { previous: "D:/workspace/kyojin/src/A.js", current: file, next: "D:/workspace/kyojin/test/C.js" } };
   payload.role_details.cr.status = "pending"; payload.role_details.qa.status = "pending";
-  await frame.locator("body").evaluate((_, payload) => renderSurveyCorpsTaskView(document.getElementById("root"), payload), payload);
+  await frame.locator("body").evaluate((_, payload) => renderSurveyCorpsTaskView(document.getElementById("root"), payload, { systemLocale: "zh-CN" }), payload);
   await page.locator("iframe").evaluate(node => node.style.height = "480px");
+  await frame.locator("[data-sc-role=dev] > summary").hover();
   const line = frame.locator("[data-sc-role-preview] > [data-sc-file-activity] [data-sc-file-current]");
   assert.equal(await line.textContent(), file, "running paths remain complete");
   await line.focus(); await line.evaluate(node => { node.scrollLeft = node.scrollWidth; });
   const scroll = await line.evaluate(node => node.scrollLeft); assert.ok(scroll > 0, "long path can be read horizontally");
-  await frame.locator("body").evaluate((_, payload) => renderSurveyCorpsTaskView(document.getElementById("root"), payload), payload);
+  await frame.locator("body").evaluate((_, payload) => renderSurveyCorpsTaskView(document.getElementById("root"), payload, { systemLocale: "zh-CN" }), payload);
   assert.deepEqual(await line.evaluate(node => [document.activeElement === node, node.scrollLeft]), [true, scroll], "same-file refresh preserves reading focus and position");
   await frame.locator("body").evaluate(() => { document.activeElement.blur(); window.scrollTo(0, 0); });
   await page.mouse.move(650, 400); await page.mouse.wheel(0, 500); await page.waitForTimeout(120);

@@ -1,10 +1,10 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:kyojin:survey-corps:task-view:snapshot:v1",
+  "$id": "urn:kyojin:survey-corps:task-view:snapshot:v2",
   "title": "Survey Corps task view snapshot",
-  "description": "MCP tool input contract for the read-only Survey Corps task view. Unknown fields remain compatible extensions.",
+  "description": "MCP tool input contract for the read-only Survey Corps task view.",
   "type": "object",
-  "required": ["view_id"],
+  "required": ["view_id", "state", "work_unit"],
   "properties": {
     "view_id": {
       "type": "string",
@@ -22,27 +22,26 @@
     },
     "work_unit": {
       "type": "object",
-      "required": ["roles"],
+      "required": ["work_unit_id", "target", "task_type", "roles", "reference_version"],
       "properties": {
-        "work_unit_id": { "type": "string" },
+        "work_unit_id": { "type": "string", "minLength": 1, "pattern": "[\\s\\S]*\\S[\\s\\S]*" },
         "project_name": { "type": "string" },
         "project_root": { "type": "string" },
-        "project_mcps": { "type": "array", "items": { "type": "string" } },
+        "project_mcps": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}$" } },
         "git": { "$ref": "#/definitions/git" },
-        "target": { "type": "string" },
-        "task_type": { "type": "string" },
+        "target": { "type": "string", "minLength": 1, "pattern": "[\\s\\S]*\\S[\\s\\S]*" },
+        "task_type": { "type": "string", "enum": ["需求澄清", "功能开发", "受控重构", "异常排查", "缺陷修复", "优化"] },
         "roles": {
-          "description": "Selected roles in execution order. A scalar role remains supported for legacy snapshots.",
-          "anyOf": [
-            { "type": "string" },
-            { "type": "array", "items": { "type": "string" } }
-          ]
+          "description": "Selected roles in execution order.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["req", "dev", "cr", "qa"] }
         },
         "role_selection_reason": { "type": "string" },
         "scope": { "$ref": "#/definitions/stringOrStringList" },
         "summary": { "type": "string" },
         "execution_finished": { "type": "boolean", "description": "Whether this execution round has ended. Does not change workflow outcome or elapsed-time accounting; clear it before resuming." },
-        "reference_version": { "type": "string" },
+        "reference_version": { "type": "string", "minLength": 1, "pattern": "[\\s\\S]*\\S[\\s\\S]*" },
         "environment": { "$ref": "#/definitions/stringOrStringList" },
         "verified_scope": { "$ref": "#/definitions/stringList" },
         "unverified_scope": { "$ref": "#/definitions/stringList" },
@@ -56,6 +55,7 @@
       "additionalProperties": true
     },
     "role_details": {
+      "description": "Every selected role requires one role detail with a valid status.",
       "type": "object",
       "properties": {
         "req": { "$ref": "#/definitions/roleDetail" },
@@ -72,8 +72,20 @@
   },
   "allOf": [
     {
-      "if": { "required": ["work_unit"] },
-      "then": { "required": ["state"] }
+      "if": { "required": ["work_unit"], "properties": { "work_unit": { "type": "object", "required": ["roles"], "properties": { "roles": { "type": "array", "contains": { "const": "req" } } } } } },
+      "then": { "required": ["role_details"], "properties": { "role_details": { "type": "object", "required": ["req"] } } }
+    },
+    {
+      "if": { "required": ["work_unit"], "properties": { "work_unit": { "type": "object", "required": ["roles"], "properties": { "roles": { "type": "array", "contains": { "const": "dev" } } } } } },
+      "then": { "required": ["role_details"], "properties": { "role_details": { "type": "object", "required": ["dev"] } } }
+    },
+    {
+      "if": { "required": ["work_unit"], "properties": { "work_unit": { "type": "object", "required": ["roles"], "properties": { "roles": { "type": "array", "contains": { "const": "cr" } } } } } },
+      "then": { "required": ["role_details"], "properties": { "role_details": { "type": "object", "required": ["cr"] } } }
+    },
+    {
+      "if": { "required": ["work_unit"], "properties": { "work_unit": { "type": "object", "required": ["roles"], "properties": { "roles": { "type": "array", "contains": { "const": "qa" } } } } } },
+      "then": { "required": ["role_details"], "properties": { "role_details": { "type": "object", "required": ["qa"] } } }
     }
   ],
   "additionalProperties": true,
@@ -94,13 +106,6 @@
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "Session active milliseconds; the first accepted value may seed history."
-        },
-        "total_tokens": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991,
-          "deprecated": true,
-          "description": "Legacy cumulative usage passthrough; never displayed."
         }
       },
       "additionalProperties": false
@@ -133,33 +138,23 @@
             "additionalProperties": false
           }
         },
-        "final_disconnect_at_ms": { "$ref": "#/definitions/observedAt" },
-        "request_events": {
-          "type": "array",
-          "deprecated": true,
-          "description": "Legacy event format; retry records are incomplete and cannot determine the current state.",
-          "maxItems": 24,
-          "items": {
-            "type": "object",
-            "required": ["kind", "observed_at_ms"],
-            "properties": {
-              "kind": { "enum": ["request_retry", "final_disconnect"] },
-              "observed_at_ms": { "$ref": "#/definitions/observedAt" }
-            },
-            "additionalProperties": false
-          }
-        }
+        "final_disconnect_at_ms": { "$ref": "#/definitions/observedAt" }
       },
       "additionalProperties": false
     },
     "observedAt": { "type": "integer", "minimum": 0, "maximum": 8640000000000000 },
+    "absoluteLocalFilePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?:[A-Za-z]:[/\\\\](?![/\\\\])|/(?![/\\\\])).+"
+    },
     "fileActivity": {
       "type": "object",
       "required": ["current"],
       "properties": {
-        "previous": { "type": "string" },
-        "current": { "type": "string", "minLength": 1 },
-        "next": { "type": "string" }
+        "previous": { "$ref": "#/definitions/absoluteLocalFilePath" },
+        "current": { "$ref": "#/definitions/absoluteLocalFilePath" },
+        "next": { "$ref": "#/definitions/absoluteLocalFilePath" }
       },
       "additionalProperties": true
     },
@@ -180,6 +175,7 @@
     },
     "roleDetail": {
       "type": "object",
+      "required": ["status"],
       "properties": {
         "status": { "$ref": "#/definitions/roleStatus" },
         "blocker_type": { "type": "string" },
@@ -197,22 +193,21 @@
       "type": "object",
       "properties": {
         "repository": { "type": "string" },
-        "branch": { "type": "string" },
-        "commit": { "type": "string" },
-        "dirty": { "type": "boolean" }
+        "branch": { "type": "string" }
       },
-      "additionalProperties": true
+      "additionalProperties": false
     },
     "handoff": {
       "type": "object",
+      "required": ["work_unit_id", "reference_version", "from", "to", "state", "handoff_result"],
       "properties": {
         "handoff_id": { "type": "string" },
-        "work_unit_id": { "type": "string" },
-        "reference_version": { "type": "string" },
+        "work_unit_id": { "type": "string", "minLength": 1, "pattern": "[\\s\\S]*\\S[\\s\\S]*" },
+        "reference_version": { "type": "string", "minLength": 1, "pattern": "[\\s\\S]*\\S[\\s\\S]*" },
         "from": { "type": "string", "enum": ["req", "dev", "cr", "qa"] },
         "to": { "type": "string", "enum": ["req", "dev", "cr", "qa"] },
-        "state": { "type": "string" },
-        "handoff_result": { "type": "string" },
+        "state": { "type": "string", "minLength": 1, "pattern": "[\\s\\S]*\\S[\\s\\S]*" },
+        "handoff_result": { "type": "string", "enum": ["pending", "accepted", "needs_revision", "rejected"] },
         "files": { "$ref": "#/definitions/stringList" },
         "decision": { "type": "string" },
         "next_action": { "type": "string" }

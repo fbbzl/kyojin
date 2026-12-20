@@ -1,7 +1,6 @@
 "use strict";
 
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 
 const ROLLOUT_READ_CHUNK_BYTES = 64 * 1024;
@@ -57,7 +56,6 @@ function isMainRollout(record, threadId) {
 function createRolloutCollector(threadId) {
   let headerSeen = false;
   let context;
-  let contextInvalidated = false;
   return {
     consume(line) {
       const text = line.toString("utf8").trim();
@@ -71,15 +69,13 @@ function createRolloutCollector(threadId) {
       if (record.type === "session_meta") return false;
       if (record.type === "compacted" || (record.type === "event_msg" && record.payload?.type === "context_compacted")) {
         context = undefined;
-        contextInvalidated = true;
       } else if (record.type === "event_msg" && record.payload?.type === "token_count" && record.payload.info != null) {
         context = usageObservation(record);
-        if (context) contextInvalidated = false;
       }
       return true;
     },
     result() {
-      return headerSeen ? { ...(context ? { context } : {}), ...(contextInvalidated ? { context_invalidated: true } : {}) } : undefined;
+      return headerSeen ? (context ? { context } : {}) : undefined;
     },
   };
 }
@@ -169,7 +165,7 @@ function readRequestSamples(database, threadId, now) {
       LIMIT ?
   `).all(threadId, Math.floor(cutoff / 1000), Math.floor(now / 1000), cutoff, now, MAX_REQUEST_LOGS + 1);
   // Truncated or unlinked lifecycle records cannot establish an unambiguous sample.
-  if (rows.length > MAX_REQUEST_LOGS || rows.some(row => !THREAD_ID.test(row.turn_id))) return [];
+  if (rows.length > MAX_REQUEST_LOGS || rows.some(row => !THREAD_ID.test(row.turn_id))) throw new Error("Telemetry lifecycle records are truncated or unlinked");
   const retriedTurns = new Set();
   const samples = [];
   for (const { event_kind, observed_at_ms, turn_id } of rows.reverse()) {
@@ -181,48 +177,37 @@ function readRequestSamples(database, threadId, now) {
 }
 
 function collectRequestSamples(codexHome, threadId, now) {
-  let database;
-  try {
-    const file = path.join(codexHome, "logs_2.sqlite");
-    if (!fs.lstatSync(file).isFile()) return [];
-    const { DatabaseSync } = require("node:sqlite");
-    database = new DatabaseSync(file, { readOnly: true });
-    return readRequestSamples(database, threadId, now);
-  } catch (error) {
-    if (typeof error?.code === "string") return [];
-    throw error;
-  } finally {
-    database?.close();
-  }
+  const file = path.join(codexHome, "logs_2.sqlite");
+  if (!fs.lstatSync(file).isFile()) throw new Error("Telemetry SQLite log is missing");
+  const { DatabaseSync } = require("node:sqlite");
+  const database = new DatabaseSync(file, { readOnly: true });
+  try { return readRequestSamples(database, threadId, now); }
+  finally { database.close(); }
 }
 
 function collectTelemetry(threadId, codexHome) {
-  if (typeof threadId !== "string" || !THREAD_ID.test(threadId) || !codexHome || !path.isAbsolute(codexHome)) return {};
+  if (typeof threadId !== "string" || !THREAD_ID.test(threadId)) throw new TypeError("CODEX_THREAD_ID must be a valid thread UUID");
+  if (typeof codexHome !== "string" || !path.isAbsolute(codexHome)) throw new TypeError("CODEX_HOME must be an absolute directory path");
+  const codexRoot = fs.realpathSync(codexHome);
+  const root = path.join(codexRoot, "sessions");
+  if (!fs.lstatSync(root).isDirectory()) throw new Error("Codex sessions directory is missing");
+  const file = findRollout(root, threadId);
+  if (!file) throw new Error("Current main rollout was not found");
+  const handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   try {
-    const codexRoot = fs.realpathSync(codexHome);
-    const root = path.join(codexRoot, "sessions");
-    if (!fs.lstatSync(root).isDirectory()) return {};
-    const file = findRollout(root, threadId);
-    if (!file) return {};
-    const handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-    try {
-      const stat = fs.fstatSync(handle), { size } = stat;
-      if (!stat.isFile() || size === 0) return {};
-      const telemetry = collectRolloutFile(handle, size, threadId);
-      if (!telemetry) return {};
-      const samples = collectRequestSamples(codexRoot, threadId, Date.now());
-      return samples.length ? { ...telemetry, request_samples: samples } : telemetry;
-    } finally {
-      fs.closeSync(handle);
-    }
-  } catch (error) {
-    if (error instanceof SyntaxError || error instanceof TypeError || typeof error?.code === "string") return {};
-    throw error;
+    const stat = fs.fstatSync(handle), { size } = stat;
+    if (!stat.isFile() || size === 0) throw new Error("Current main rollout is empty");
+    const telemetry = collectRolloutFile(handle, size, threadId);
+    if (telemetry === undefined) throw new Error("Current main rollout cannot be read as a complete main-session stream");
+    const samples = collectRequestSamples(codexRoot, threadId, Date.now());
+    return samples.length ? { ...telemetry, request_samples: samples } : telemetry;
+  } finally {
+    fs.closeSync(handle);
   }
 }
 
 if (require.main === module) {
-  const telemetry = collectTelemetry(process.env.CODEX_THREAD_ID, process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
+  const telemetry = collectTelemetry(process.env.CODEX_THREAD_ID, process.env.CODEX_HOME);
   process.stdout.write(`${JSON.stringify(telemetry)}\n`);
 }
 

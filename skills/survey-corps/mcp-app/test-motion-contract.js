@@ -6,7 +6,10 @@ const vm = require("node:vm");
 const appTemplate = require("./task-view-template").readTaskViewTemplate();
 
 assert.doesNotMatch(appTemplate, /is-entering|is-connection-entering|is-state-updated/, "mounting and ordinary state updates must not add entrance or state animations");
-assert.match(appTemplate, /selectedRoles\.filter\(role=>asObject\(details\[role\]\)\.status==="running"\)/, "only exact running in the selected chain may activate role motion");
+assert.match(appTemplate, /resolveActivity\(snapshot,selectedRoles\)/, "only policy-approved activity with recorded predecessor history may activate role motion");
+assert.match(appTemplate, /if \(canPreview\(root\.__scClickedRole\)\) return root\.__scClickedRole;/, "an explicit click must keep its role in the detail preview");
+assert.doesNotMatch(appTemplate, /\.find\(canPreview\)\|\|null;/, "a role preview must not fall back to another stored role");
+assert.match(appTemplate, /openRole=sameView&&selectedRoles\.includes\(userOpenRole\)\?userOpenRole:null/, "role cards must not auto-expand the active role");
 assert.doesNotMatch(appTemplate, /activeRoleStates=new Set/, "legacy aliases must not activate role cards");
 assert.match(appTemplate, /--motion-period:1\.8s;/, "persistent effects must share the approved 1.8 second period");
 assert.match(appTemplate, /details\[data-sc-role\]\.is-active \{[^}]*animation:sc-running-pulse var\(--motion-period\) ease-in-out infinite/, "an active role card must visibly pulse continuously using the shared period");
@@ -75,7 +78,7 @@ function motionNode() {
   return node;
 }
 const context = { window: { addEventListener() {}, removeEventListener() {} }, document: { createElement: motionNode }, matchMedia: () => ({ matches: reduced }) };
-vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "window.testDetailReveal=bindDetailReveal;window.testRoleRipple=bindRoleRipple;})();"), context);
+vm.runInNewContext(script.replace(/\}\)\(\);\s*$/, "renderRolePreview=()=>{};window.testDetailReveal=bindDetailReveal;window.testRoleRipple=bindRoleRipple;})();"), context);
 function eventNode() {
   const listeners = new Map(), classes = new Set();
   return {
@@ -135,8 +138,7 @@ previewPanel.classList.toggle = (name, selected) => selected ? previewPanel.clas
 const rippleRoot = {
   __scSelectedRoles: ["dev", "cr"],
   __scRoleDetails: { dev: { status: "running" }, cr: { status: "blocked" } },
-  __scResolvedActiveRole: "dev",
-  __scPreviewRole: "dev",
+  __scPreviewRole: null,
   addEventListener: (type, listener) => { if (type === "click") clickListeners.add(listener); },
   removeEventListener: (type, listener) => clickListeners.delete(listener),
   contains: node => summaries.includes(node),

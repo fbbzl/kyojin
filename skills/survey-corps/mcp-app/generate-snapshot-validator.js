@@ -10,10 +10,15 @@ const validatorPath = path.join(__dirname, "snapshot-validator.js");
 const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
 const ajv = new Ajv({ allErrors: true, code: { source: true }, strict: true, strictRequired: false });
 const validateSnapshot = ajv.compile(schema);
-const output = standaloneCode(ajv, validateSnapshot).replace(
+const validator = standaloneCode(ajv, validateSnapshot).replace(
+  'module.exports = validate10;module.exports.default = validate10;',
+  'if (typeof module === "object" && module.exports) module.exports = validate10;globalThis.SurveyCorpsSnapshotValidator = validate10;',
+).replace(
   'const func2 = require("ajv/dist/runtime/ucs2length").default;',
   "const func2 = value => [...value].length;",
 );
+const output = `(() => {\n${validator}\n})();\n`;
+if (!output.includes("globalThis.SurveyCorpsSnapshotValidator = validate10")) throw new Error("Generated validator is missing its browser export");
 if (output.includes('require("ajv/')) throw new Error("Generated validator has an unexpected Ajv runtime dependency");
 
 if (process.argv.includes("--check")) {

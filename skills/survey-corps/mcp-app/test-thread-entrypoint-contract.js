@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const { startServer } = require("./test-stdio-helper");
+const { testWorkUnit } = require("./test-work-unit-fixture");
 const { server, complete } = startServer({ onReply: reply => {
   const check = checks.get(reply.id);
   if (!check) throw new Error("unexpected reply " + reply.id);
@@ -25,20 +26,19 @@ function request(id, params, check) {
 }
 
 request(1, { name: "show_sc_task_view", arguments: {} }, reply => {
-  assert.deepEqual(reply.result.structuredContent.snapshot, { view_id: "sc-task-view:empty", state: "unknown" });
-  assert.equal(reply.result.structuredContent.empty_view, true);
-  assert.equal(reply.result.content[0].text, "SC Agent Tree 尚未收到任务快照。");
+  assert.equal(reply.error.code, -32602);
+  assert.match(reply.error.message, /requires a full snapshot/);
 });
-request(2, { name: "show_sc_task_view", arguments: { snapshot: { view_id: "sc-task-view:entry", state: "planned", __sc_empty_snapshot: true, empty_view: true } } }, reply => {
-  assert.deepEqual(reply.result.structuredContent.snapshot, { view_id: "sc-task-view:entry", state: "planned", __sc_empty_snapshot: true, empty_view: true });
+request(2, { name: "show_sc_task_view", arguments: { snapshot: { view_id: "sc-task-view:entry", state: "planned", work_unit: testWorkUnit({ roles: [] }), marker: "current payload" } } }, reply => {
+  assert.deepEqual(reply.result.structuredContent.snapshot, { view_id: "sc-task-view:entry", state: "planned", work_unit: testWorkUnit({ roles: [], metrics: { elapsed_ms: 0 } }), role_details: {}, marker: "current payload" });
   assert.equal(reply.result.structuredContent.empty_view, undefined);
+  assert.equal(reply.result.content[0].text, "SC Agent Tree 已更新。");
 });
-request(3, { name: "show_sc_task_view", arguments: {} }, reply => {
-  assert.deepEqual(reply.result.structuredContent.snapshot, { view_id: "sc-task-view:entry", state: "planned", __sc_empty_snapshot: true, empty_view: true });
-  assert.equal(reply.result.structuredContent.empty_view, undefined);
-  assert.equal(reply.result.content[0].text, "SC Agent Tree 已恢复。");
+request(3, { name: "show_sc_task_view" }, reply => {
+  assert.equal(reply.error.code, -32602);
+  assert.match(reply.error.message, /requires a full snapshot/);
 });
-request(4, { name: "show_sc_task_view", arguments: { snapshot: { state: "planned" } } }, reply => {
+request(4, { name: "show_sc_task_view", arguments: { snapshot: { state: "planned", work_unit: testWorkUnit({ roles: [] }) } } }, reply => {
   assert.equal(reply.error.code, -32602);
   assert.match(reply.error.message, /snapshot\.view_id/);
 });
@@ -50,8 +50,9 @@ request(6, { name: "show_sc_task_view", arguments: { unexpected: true } }, reply
   assert.equal(reply.error.code, -32602);
   assert.match(reply.error.message, /unknown/);
 });
-request(7, { name: "show_sc_task_view", arguments: {} }, reply => {
-  assert.deepEqual(reply.result.structuredContent.snapshot, { view_id: "sc-task-view:entry", state: "planned", __sc_empty_snapshot: true, empty_view: true });
+request(7, { name: "show_sc_task_view", arguments: { snapshot: { view_id: "sc-task-view:entry", state: "planned", work_unit: testWorkUnit({ roles: [] }), marker: "new current payload" } } }, reply => {
+  assert.equal(reply.error, undefined, "an explicit current snapshot renders after rejected calls");
+  assert.equal(reply.result.structuredContent.snapshot.marker, "new current payload");
   assert.equal(reply.result.structuredContent.empty_view, undefined);
-  assert.equal(reply.result.content[0].text, "SC Agent Tree 已恢复。");
+  assert.equal(reply.result.content[0].text, "SC Agent Tree 已更新。");
 });

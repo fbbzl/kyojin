@@ -4,10 +4,11 @@ const assert = require("node:assert/strict");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createWorkflowStateMachine, transition } = require("./workflow-state-machine");
 const { startServer } = require("./test-stdio-helper");
+const { testWorkUnit } = require("./test-work-unit-fixture");
 
 const roles = ["dev", "cr", "qa"];
 const make = (view_id, state, statuses, extra = {}) => ({
-  view_id, state, work_unit: { work_unit_id: view_id, roles, ...extra.work_unit },
+  view_id, state, work_unit: testWorkUnit({ work_unit_id: view_id, target: `${view_id} test task`, roles, ...extra.work_unit }),
   role_details: Object.fromEntries(Object.entries(statuses).map(([role, status]) => [role, { status }])),
   ...Object.fromEntries(Object.entries(extra).filter(([key]) => key !== "work_unit")),
 });
@@ -27,7 +28,8 @@ for (const from of roleStatuses) for (const to of roleStatuses) {
   const snapshot = (state, status) => make(id, state, { req: status }, { work_unit: { roles: ["req"] }, resume_state: "planned" });
   accepted(machine, snapshot(["blocked", "needs_user_confirm"].includes(from) ? "paused" : "planned", from));
   const error = rejectionError(machine, snapshot("paused", to));
-  assert.equal(error === null, heldTransitions[from].includes(to), from + " -> " + to + " while held");
+  const expected = heldTransitions[from].includes(to) && to !== "running";
+  assert.equal(error === null, expected, from + " -> " + to + " while held");
 }
 
 const reqChain = createWorkflowStateMachine();
@@ -79,7 +81,7 @@ assert.match(rejectionError(optimized, make("optimized", "ready_for_qa", { cr: "
 const crRepair = createWorkflowStateMachine();
 const crRepairRoles = ["cr", "dev", "qa"];
 const crRepairBase = {
-  view_id: "cr-repair", work_unit: { work_unit_id: "cr-repair", reference_version: "v1", roles: crRepairRoles },
+  view_id: "cr-repair", work_unit: testWorkUnit({ work_unit_id: "cr-repair", target: "Review repair test", reference_version: "v1", roles: crRepairRoles }),
   handoffs: [{ from: "cr", to: "dev", state: "cr_blocked", handoff_result: "accepted", work_unit_id: "cr-repair", reference_version: "v1", files: ["src/fix.js"], decision: "Fix review finding", next_action: "Return to CR" }],
 };
 const crRepairSnapshot = (state, statuses) => ({ ...crRepairBase, state, role_details: Object.fromEntries(Object.entries(statuses).map(([role, status]) => [role, { status }])) });
@@ -91,7 +93,7 @@ accepted(crRepair, crRepairSnapshot("ready_for_qa", { cr: "passed", dev: "passed
 const assetRepair = createWorkflowStateMachine();
 const assetBase = {
   view_id: "asset-repair", state: "cr_blocked",
-  work_unit: { work_unit_id: "asset-repair", reference_version: "v1", roles: ["cr", "qa"] },
+  work_unit: testWorkUnit({ work_unit_id: "asset-repair", target: "Test asset repair", reference_version: "v1", roles: ["cr", "qa"] }),
   role_details: { cr: { status: "blocked", blocker_type: "test_assets" }, qa: { status: "running" } },
   handoffs: [{ from: "cr", to: "qa", state: "cr_blocked", handoff_result: "accepted", work_unit_id: "asset-repair", reference_version: "v1", files: ["test.js"], decision: "Fix the test asset", next_action: "Return to CR" }],
 };
@@ -106,7 +108,7 @@ const repair = createWorkflowStateMachine();
 const originalRoles = ["dev", "cr", "qa"];
 const repairView = (state, statuses) => ({
   view_id: "repair", state,
-  work_unit: { work_unit_id: "repair", reference_version: "v1", roles: originalRoles },
+  work_unit: testWorkUnit({ work_unit_id: "repair", target: "Repair failed change", reference_version: "v1", roles: originalRoles }),
   role_details: Object.fromEntries(Object.entries(statuses).map(([role, status]) => [role, { status }])),
   handoffs: [{ from: "qa", to: "dev", state: "qa_failed", handoff_result: "accepted", work_unit_id: "repair", reference_version: "v1", files: ["src/fix.js"], decision: "Repair the failed change", next_action: "Return to CR before QA" }],
 });
@@ -120,9 +122,9 @@ accepted(repair, repairView("qa_passed", { dev: "passed", cr: "passed", qa: "pas
 accepted(repair, repairView("workflow_ready", { dev: "passed", cr: "passed", qa: "passed" }));
 
 const baseline = createWorkflowStateMachine();
-assert.match(rejectionError(baseline, make("bad", "planned", { dev: "running", cr: "running" })), /only one active role/);
-assert.match(rejectionError(baseline, make("unknown", "future_state", { dev: "pending" })), /Unknown workflow state/);
-assert.equal(rejectionError(baseline, { view_id: "pure", state: "paused" }), null, "pure views do not enter the task state machine");
+assert.match(rejectionError(baseline, make("bad", "planned", { dev: "running", cr: "running", qa: "pending" })), /only one active role/);
+assert.match(rejectionError(baseline, make("unknown", "future_state", { dev: "pending", cr: "pending", qa: "pending" })), /Unknown workflow state/);
+assert.match(rejectionError(baseline, { view_id: "pure", state: "paused" }), /snapshot\.work_unit must be a full object|full work_unit snapshot/);
 assert.ok(rejectionError(baseline, make("bad-plan", "planned", { dev: "pending", qa: "passed" })));
 assert.ok(rejectionError(baseline, make("bad-pass", "qa_passed", { dev: "passed" }, { work_unit: { roles: ["dev"] } })));
 assert.ok(rejectionError(baseline, make("stale-stop", "paused", { dev: "running" }, { resume_state: "dev_in_progress" })));
@@ -206,10 +208,10 @@ assert.equal(isolated.dispatch(event(mutable), () => {
 accepted(isolated, dev);
 const bounded = createWorkflowStateMachine({ maxViews: 1 });
 accepted(bounded, planned);
-assert.throws(() => bounded.dispatch(event(make("second", "planned", { dev: "pending" })), apply), /workflow state capacity reached/);
+assert.throws(() => bounded.dispatch(event(make("second", "planned", { dev: "pending", cr: "pending", qa: "pending" })), apply), /workflow state capacity reached/);
 assert.equal(applyCalls, 0, "capacity rejection must occur before applying side effects");
 accepted(bounded, dev);
-accepted(bounded, { view_id: "untracked-pure" });
+assert.match(rejectionError(bounded, { view_id: "untracked-pure", state: "planned" }), /full work_unit snapshot|work_unit must be a full object/);
 accepted(bounded, review);
 
 for (const from of roleStatuses) {
@@ -245,7 +247,7 @@ for (const [phase, statuses, target] of [
     const stoppedStatuses = { ...statuses, [target]: "needs_user_confirm" };
     accepted(machine, make(id, phase, statuses));
     accepted(machine, make(id, hold, stoppedStatuses));
-    accepted(machine, { view_id: id, state: "paused" });
+    assert.match(rejectionError(machine, { view_id: id, state: "paused" }), /full work_unit snapshot|work_unit must be a full object/);
     const wrongPhase = phase === "dev_in_progress" ? "ready_for_cr" : "dev_in_progress";
     const wrongStatuses = wrongPhase === "ready_for_cr" ? { dev: "passed", cr: "running", qa: "pending" } : { dev: "running", cr: "pending", qa: "pending" };
     assert.match(rejectionError(machine, make(id, wrongPhase, wrongStatuses)), /resume its previous phase/);
@@ -320,7 +322,7 @@ for (const [label, patch, expected] of [
   ["work-unit", { work_unit: { work_unit_id: "other" } }, /cannot change work_unit_id/],
   ["role-order", { work_unit: { roles: ["cr", "dev", "qa"] } }, /cannot change its selected role order/],
   ["baseline", { work_unit: { reference_version: "v2" } }, /changed reference_version requires/],
-  ["removed-status", { role_details: { dev: { status: "pending" }, cr: { status: "pending" } } }, /QA status cannot be removed/],
+  ["removed-status", { role_details: { dev: { status: "pending" }, cr: { status: "pending" } } }, /role_details\.qa is required/],
 ]) {
   const machine = createWorkflowStateMachine(), id = "immutable-" + label;
   const base = make(id, "planned", { dev: "pending", cr: "pending", qa: "pending" }, { work_unit: { reference_version: "v1" } });
@@ -335,7 +337,7 @@ for (const selected of [["req"], ["dev"], ["cr"], ["req", "dev", "cr"]]) {
   accepted(machine, make(id, "complete", Object.fromEntries(selected.map(role => [role, "passed"])), { work_unit: { roles: selected } }));
 }
 for (const [snapshot, expected] of [
-  [make("missing-state", undefined, {}), /Unknown workflow state: <missing>/],
+  [make("missing-state", undefined, { dev: "pending", cr: "pending", qa: "pending" }), /Unknown workflow state: <missing>/],
   [make("missing-target", "dev_in_progress", { cr: "pending" }, { work_unit: { roles: ["cr"] } }), /requires selected DEV/],
   [make("early-later-pass", "dev_in_progress", { dev: "running", cr: "passed", qa: "pending" }), /cannot contain a completed or active later role cr/],
   [make("qa-pending-before-cr", "ready_for_qa", { dev: "passed", cr: "pending", qa: "pending" }), /ready_for_qa requires selected CR passed/],
@@ -352,7 +354,15 @@ for (const [snapshot, expected] of [
   [make("empty-complete", "complete", {}, { work_unit: { roles: [] } }), /requires selected roles/],
   [make("unfinished-complete", "complete", { dev: "passed", cr: "passed", qa: "pending" }), /requires all selected roles passed/],
   [make("qa-without-cr", "qa_passed", { qa: "passed" }, { work_unit: { roles: ["qa"] } }), /requires CR selected before QA completion/],
-  [{ view_id: "missing-roles", state: "planned", work_unit: {} }, /work_unit.roles is required/],
+  [{ view_id: "missing-roles", state: "planned", work_unit: testWorkUnit() }, /work_unit\.roles must be an array/],
+  ...["work_unit_id", "target", "reference_version"].map(field => {
+    const workUnit = testWorkUnit({ roles: [] }); delete workUnit[field];
+    return [{ view_id: "missing-" + field, state: "planned", work_unit: workUnit }, new RegExp(field + ".*non-empty string")];
+  }),
+  ...["work_unit_id", "target", "reference_version"].map(field => [
+    { view_id: "empty-" + field, state: "planned", work_unit: testWorkUnit({ roles: [], [field]: " " }) },
+    new RegExp(field + " must be a non-empty string"),
+  ]),
 ]) {
   let calls = 0;
   const result = createWorkflowStateMachine().dispatch(event(snapshot), () => { calls += 1; return true; });
@@ -361,10 +371,10 @@ for (const [snapshot, expected] of [
 }
 const legacyHold = createWorkflowStateMachine();
 accepted(legacyHold, dev);
-accepted(legacyHold, { view_id: dev.view_id, state: "needs_revision" });
+assert.match(rejectionError(legacyHold, { view_id: dev.view_id, state: "needs_revision" }), /full work_unit snapshot|work_unit must be a full object/);
 assert.match(rejectionError(legacyHold, { view_id: dev.view_id, state: "planned" }), /requires a full work_unit snapshot/);
 accepted(legacyHold, dev);
-accepted(createWorkflowStateMachine(), make("string-role", "planned", { req: "running" }, { work_unit: { roles: " req " } }));
+assert.match(rejectionError(createWorkflowStateMachine(), make("string-role", "planned", { req: "running" }, { work_unit: { roles: " req " } })), /roles must be an array/);
 const changedReview = createWorkflowStateMachine();
 accepted(changedReview, make("changed-review", "ready_for_cr", { dev: "passed", cr: "running", qa: "pending" }, { work_unit: { reference_version: "v1" } }));
 accepted(changedReview, make("changed-review", "ready_for_cr", { dev: "passed", cr: "running", qa: "pending" }, { work_unit: { reference_version: "v2" } }));
@@ -396,7 +406,8 @@ async function serverIntegration() {
     session.server.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "show_sc_task_view", arguments: args } }) + "\n");
   });
   const show = async snapshot => {
-    const reply = await request(snapshot ? { snapshot } : {});
+    assert.ok(snapshot && typeof snapshot === "object", "show requires an explicit full snapshot");
+    const reply = await request({ snapshot });
     return reply.error ? reply : reply.result.structuredContent.snapshot;
   };
   try {
@@ -404,22 +415,25 @@ async function serverIntegration() {
     assert.equal((await show(base)).state, "planned");
     const running = make("server", "dev_in_progress", { dev: "running", cr: "pending", qa: "pending" });
     await show(running);
-    const missingState = await request({ snapshot: { view_id: "server", work_unit: { roles } } });
+    const missingState = await request({ snapshot: { view_id: "server", work_unit: testWorkUnit({ roles }), role_details: { dev: { status: "pending" }, cr: { status: "pending" }, qa: { status: "pending" } } } });
     assert.match(missingState.error.message, /state must be a string/);
     const mismatch = make("server", "ready_for_qa", { dev: "passed", cr: "pending", qa: "running" });
     assert.equal((await show(mismatch)).error.code, -32602);
     await delay(30);
-    const restored = await show();
-    assert.equal(restored.state, "dev_in_progress");
-    assert.equal(restored.role_details.qa.status, "pending");
-    assert.equal(restored.role_details.qa.metrics.elapsed_ms, 0, "rejected QA activity must not start its timer");
-    assert.ok(restored.role_details.dev.metrics.elapsed_ms > 0, "the prior valid DEV activity must continue");
+    const empty = await request({});
+    assert.equal(empty.error?.code, -32602, "an empty call must not restore a previous snapshot");
+    const sampled = await show(running);
+    assert.equal(sampled.state, "dev_in_progress");
+    assert.equal(sampled.role_details.qa.status, "pending");
+    assert.equal(sampled.role_details.qa.metrics.elapsed_ms, 0, "rejected QA activity must not start its timer");
+    assert.ok(sampled.role_details.dev.metrics.elapsed_ms > 0, "the prior valid DEV activity must continue when explicitly resubmitted");
 
     const review = make("server", "ready_for_cr", { dev: "passed", cr: "running", qa: "pending" });
     await show(review);
     const skipped = make("server", "workflow_ready", { dev: "passed", cr: "passed", qa: "passed" });
     assert.equal((await show(skipped)).error.code, -32602);
-    const afterSkip = await show();
+    assert.equal((await request({})).error?.code, -32602, "an empty call must not restore the prior review snapshot");
+    const afterSkip = await show(review);
     assert.equal(afterSkip.state, "ready_for_cr", "an illegal phase jump must retain the last accepted snapshot");
     assert.equal(afterSkip.role_details.cr.status, "running");
     assert.equal(afterSkip.role_details.qa.status, "pending");
@@ -428,5 +442,5 @@ async function serverIntegration() {
   }
 }
 
-serverIntegration().then(() => console.log("SC workflow state machine consistency, legal transitions, holds, optimization, repair and server rollback passed."))
+serverIntegration().then(() => console.log("SC workflow state machine consistency, legal transitions, holds, optimization, repair and explicit snapshot requirements passed."))
   .catch(error => { console.error(error); process.exitCode = 1; });

@@ -64,7 +64,7 @@ metadata:
 
 需求、图表和验收标准必须保留“用户原话或权威材料 -> 需求 ID -> 验收标准”的追踪关系；无法由当前来源证明的内容标为假设或初稿。
 
-需求记录至少包含：
+需求记录只保留需求本身的核心信息；工作单元身份和交接证据复用 `survey-corps` 公共字段：
 
 ```yaml
 requirement:
@@ -73,18 +73,10 @@ requirement:
   version:
   source_evidence: []
   goal:
-  success_metrics: []
-  scope: []
-  non_goals: []
   acceptance: []
-  assumptions: []
-  open_questions: []
-  decision_log: []
-  traceability: []
-  change_impact: []
-  invalidates: []
+  traceability: []   # 需求/验收 ID 到代码、测试和产物的映射
 ```
 
-成功指标说明基线、数据来源、测量窗口、阈值和责任人。冲突需求的 `decision_log` 必须记录双方来源与版本、裁决范围和授权依据、裁决证据、时间、有效期、适用/争议/未受影响范围；无法证明裁决或失效边界时保持 `needs_user_confirm`。需求变更提供前后差异，`invalidates` 精确列出失效的需求、验收、方案协议、API、文件、测试与发布产物 ID，防止被否决来源继续作为当前依据。
+只有实际存在时才补充 `scope`、`non_goals`、`success_metrics`、`assumptions` 和 `open_questions`；其中 `scope` 只表示需求边界，执行范围使用公共 `work_unit.scope`。成功指标说明基线、数据来源、测量窗口、阈值和责任人。发生需求冲突时才记录 `decision_log`，并写明双方来源与版本、裁决范围和授权依据、裁决证据、时间、有效期及适用范围；无法证明裁决或失效边界时保持 `needs_user_confirm`。发生需求变更时才记录 `change_impact` 和 `invalidates`，提供前后差异并精确列出失效的需求、验收、方案协议、API、文件、测试与发布产物 ID。`source_evidence` 保留依据来源，`traceability` 保留来源到需求、验收及交付产物的映射，两者不互相替代。
 
-交给 `dev`：已确认需求、假设、验收标准和变更影响；如使用过媒介对齐，附当前媒介产物定位、已纳入结论的反馈 ID，以及版本变化时的失效结论。交接基础字段与接收反馈遵循 `survey-corps` 唯一模板，本角色仅补充 `requirement_version`、`acceptance_ids`、`assumptions`、`open_questions`、`change_impact`。
+交给 `dev`：已确认需求、验收标准和实际存在的假设、开放问题或变更影响。如使用过媒介对齐，附当前媒介产物定位及已纳入结论的反馈 ID。交接基础字段与接收反馈遵循 `survey-corps` 唯一模板，本角色只补充 `requirement_version`、`acceptance_ids` 及上述条件字段，不复制公共身份、范围和证据字段。
