@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const ROLLOUT_READ_CHUNK_BYTES = 64 * 1024;
@@ -199,10 +200,32 @@ function collectTelemetry(threadId, codexHome) {
     if (!stat.isFile() || size === 0) throw new Error("Current main rollout is empty");
     const telemetry = collectRolloutFile(handle, size, threadId);
     if (telemetry === undefined) throw new Error("Current main rollout cannot be read as a complete main-session stream");
-    const samples = collectRequestSamples(codexRoot, threadId, Date.now());
-    return samples.length ? { ...telemetry, request_samples: samples } : telemetry;
+    const now = Date.now();
+    const observed = telemetry.context?.observed_at_ms;
+    if (observed < now - REQUEST_WINDOW_MS || observed > now) delete telemetry.context;
+    // An unavailable request log must not discard a verified context observation.
+    try {
+      const samples = collectRequestSamples(codexRoot, threadId, now);
+      if (samples.length) telemetry.request_samples = samples;
+    } catch {
+      // Leave request status unknown; never infer success from a missing log.
+    }
+    return telemetry;
   } finally {
     fs.closeSync(handle);
+  }
+}
+
+function collectViewTelemetry(threadId) {
+  // Only the host's per-call identity binds an update to a session, never the server's environment.
+  if (typeof threadId !== "string" || !THREAD_ID.test(threadId)) return null;
+  try {
+    const codexHome = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
+    const telemetry = collectTelemetry(threadId, codexHome);
+    return Object.keys(telemetry).length ? telemetry : null;
+  } catch {
+    // No verified main session: clear the indicators without exposing local log contents or paths.
+    return null;
   }
 }
 
@@ -211,4 +234,4 @@ if (require.main === module) {
   process.stdout.write(`${JSON.stringify(telemetry)}\n`);
 }
 
-module.exports = { collectRollout, collectRolloutFile, collectTelemetry, readRequestSamples };
+module.exports = { collectRollout, collectRolloutFile, collectTelemetry, collectViewTelemetry, readRequestSamples };

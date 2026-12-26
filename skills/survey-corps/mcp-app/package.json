@@ -1,6 +1,6 @@
 {
   "name": "survey-corps-task-view",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "scripts": {
     "build:snapshot-validator": "node generate-snapshot-validator.js",

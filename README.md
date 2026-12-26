@@ -105,6 +105,7 @@ REQ、DEV、CR、QA 分别负责需求、实现、静态审查和独立测试。
 
 - 每次调用 `show_sc_task_view` 都必须提交完整当前快照 `{ "snapshot": <当前 SC 快照> }`；空参、缺少工作单元或纯视图调用返回参数错误，不恢复 server 缓存。MCP App 资源 URI 为 `ui://survey-corps/task-view`；Codex 专用的 `openai/ui.thread` entrypoint 负责让宿主把该 App 暴露为当前任务的侧栏入口。该入口仅声明可供用户在任务内容 tab 手动打开，不保证更新工具调用后自动展开右侧面板。
 - 请求帧上限为 256 KiB，输入及加入耗时后的快照上限为 200 KiB（均按 UTF-8 字节计算，快照预算为响应封装预留空间）。超限会拒绝且不会改变流程状态与计时记录。快照仅接受 JSON object，`view_id` 必须是非空字符串，其余必填字段见 [snapshot.schema.json](skills/survey-corps/mcp-app/snapshot.schema.json)。
+- 插件 0.1.5 支持 MCP `2025-06-18` 和 `2025-11-25`。每次有效更新时，服务端按宿主传入的 `_meta.threadId` 只读采集当前主会话的上下文用量和请求重试情况，通过工具结果 `_meta` 交给视图。宿主未传会话标识或没有可用样本时隐藏对应指标。请同步更新插件和 Skill，旧版插件不会自动采集。
 - server 本身不联网、不写入磁盘；仅在当前 server 进程内保存流程状态与计时记录，不缓存快照用于缺参恢复，也不启动后台服务。
 
 ## 工程规范

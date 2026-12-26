@@ -11,7 +11,7 @@ const skillPath = path.join(root, "..", "SKILL.md");
 assert.ok(!isSourceTree || fs.existsSync(skillPath), "repository Skill is missing from the source tree");
 const skill = isSourceTree ? fs.readFileSync(skillPath, "utf8") : null;
 assert.equal(plugin.name, "survey-corps-task-view");
-assert.equal(plugin.version, "0.1.4");
+assert.equal(plugin.version, "0.1.5");
 assert.equal(mcp.mcpServers[plugin.name].command, "node");
 assert.deepEqual(mcp.mcpServers[plugin.name].args, ["server.js"]);
 assert.equal(mcp.mcpServers[plugin.name].cwd, ".");

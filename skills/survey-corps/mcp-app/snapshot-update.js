@@ -40,32 +40,8 @@ async (viewId, change, currentSnapshot, validateSnapshot) => {
     work.git = { repository, ...(head && head !== "HEAD" ? { branch: head } : {}) };
   }
 
-  const directory = load("sc-telemetry-workdir");
-  if (!isAbsoluteLocalDirectory(directory)) throw new TypeError("sc-telemetry-workdir must be set to an absolute local directory path");
-  const sample = await tools.exec_command({
-    cmd: "node --no-warnings ./collect-telemetry.js",
-    workdir: directory,
-    login: false,
-    max_output_tokens: 1024,
-  });
-  if (sample.exit_code !== 0) throw new Error("Unable to collect telemetry from the current Skill directory");
-  const telemetry = JSON.parse(sample.output);
-  if (!telemetry || typeof telemetry !== "object" || Array.isArray(telemetry)) throw new TypeError("Telemetry collector must return an object");
-  work.telemetry = telemetry;
-  if (!validateSnapshot(snapshot)) {
-    const error = validateSnapshot.errors?.[0];
-    throw new TypeError("Telemetry collector output must satisfy the current snapshot schema" + (error ? `: ${error.instancePath} ${error.message}` : ""));
-  }
-
-  const now = Date.now(), cutoff = now - 3600000;
-  const expired = time => Number.isSafeInteger(time) && (time < cutoff || time > now);
-  if (expired(telemetry.context?.observed_at_ms)) delete telemetry.context;
-  if (expired(telemetry.final_disconnect_at_ms)) delete telemetry.final_disconnect_at_ms;
-  if (telemetry.request_samples) {
-    telemetry.request_samples = telemetry.request_samples.filter(sample => !expired(sample.observed_at_ms));
-    if (!telemetry.request_samples.length) delete telemetry.request_samples;
-  }
-  if (!Object.keys(telemetry).length) delete work.telemetry;
+  // Older snapshots may carry observations from a different session.
+  delete work.telemetry;
 
   const result = await tools.mcp__survey_corps_task_view__show_sc_task_view({ snapshot });
   for (const item of result.content) if (item.type === "text") text(item.text);

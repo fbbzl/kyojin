@@ -56,6 +56,29 @@ function runBridge(script) {
 
 const plain = value => JSON.parse(JSON.stringify(value));
 
+function checkTelemetry(bridge, snapshot) {
+  const legacy = { request_samples: [{ observed_at_ms: Date.now(), retried: true }] };
+  const current = { context: { input_tokens: 20, window_tokens: 200, observed_at_ms: Date.now() } };
+  const previous = { ...snapshot, work_unit: { ...snapshot.work_unit, telemetry: legacy } };
+  const send = (source, meta) => {
+    const params = { structuredContent: { snapshot: source }, _meta: meta };
+    const before = plain(params);
+    const count = bridge.rendered.length;
+    bridge.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params });
+    assert.equal(bridge.rendered.length, count + 1);
+    assert.deepEqual(plain(params), before, "display telemetry must not modify the tool result");
+    return plain(bridge.rendered.at(-1).snapshot);
+  };
+  const meta = { "survey-corps/telemetry": current, unrelated: "private" };
+  const expected = { ...snapshot, work_unit: { ...snapshot.work_unit, telemetry: current } };
+  assert.deepEqual(send(snapshot, meta), expected, "only server telemetry is added to the displayed snapshot");
+  assert.deepEqual(send(previous, meta), expected, "new samples replace all inline observations");
+  for (const empty of [null, {}]) {
+    assert.deepEqual(send(previous, { "survey-corps/telemetry": empty }), snapshot, "missing observations clear stale telemetry");
+  }
+  assert.deepEqual(send(previous), previous, "older results still render their inline telemetry");
+}
+
 async function main() {
   const systemLocale = Intl.DateTimeFormat().resolvedOptions().locale;
   const html = await readResource();
@@ -78,7 +101,7 @@ async function main() {
     jsonrpc: "2.0", id: "sc-ui-init", method: "ui/initialize",
     params: {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "survey-corps-task-view", version: "0.1.4" },
+      appInfo: { name: "survey-corps-task-view", version: "0.1.5" },
       appCapabilities: {},
     },
   }, "ui/initialize must advertise the MCP App protocol contract");
@@ -126,6 +149,7 @@ async function main() {
   assert.equal(ready.loading.textContent, "explicit tool error", "an error result must show the actual tool error");
   ready.receive(initializeResult("zh-CN"));
   assert.equal(ready.rendered.length, 3, "repeated initialization cannot overwrite the initialized locale or rerender task data");
+  checkTelemetry(ready, nextSnapshot);
   console.log("MCP App bridge contract test passed.");
 }
 

@@ -20,12 +20,11 @@ eval(validatorSource.output);
 const validateSnapshot = globalThis.SurveyCorpsSnapshotValidator;
 if (typeof validateSnapshot !== "function") throw new Error("当前快照校验器不可用；停止更新。");
 store("sc-update", source.output);
-store("sc-telemetry-workdir", helperDirectory);
 const update = eval(load("sc-update"));
 await update("sc-task-view:<work_unit_id>", change, completeAuthoritativeSnapshot, validateSnapshot);
 ```
 
-helper 仅从明确提供的绝对 work_unit.project_root 读取 Git；未提供时保留调用方给出的 work_unit.git。遥测仅从同版本 Skill 的采集器获取当前主会话的同一条观测，不主动联网、不复用旧快照值、不输出 turn/request ID、原始日志或请求内容。缺少数据或采集失败时遵循 helper 的停止规则。
+helper 仅从明确提供的绝对 work_unit.project_root 读取 Git；未提供时保留调用方给出的 work_unit.git。helper 不执行遥测命令，提交前移除旧快照中的 `work_unit.telemetry`。不要手填遥测或会话 ID。
 
 ## 快照最小结构
 
@@ -49,7 +48,7 @@ role_details:
 
 可选字段按需提供，不填空值。每轮结束前停止运行角色，填写 work_unit.summary、verified_scope、unverified_scope 及 execution_finished=true；该标记仅表示本轮收尾，不代表工作流通过，恢复前清除。
 
-项目名、项目根目录及已启用的项目 MCP 必须由编排者明确提供；不得猜测名称、搜索本机配置或填写未验证的工具。project_mcps 仅列当前项目已初始化且本会话可用的 MCP 名称。若明确提供 project_root，它必须是本地绝对路径；Git、遥测目录或操作文件路径不符合 helper/schema 约束时停止快照更新。
+项目名、项目根目录及已启用的项目 MCP 必须由编排者明确提供；不得猜测名称、搜索本机配置或填写未验证的工具。project_mcps 仅列当前项目已初始化且本会话可用的 MCP 名称。若明确提供 project_root，它必须是本地绝对路径；Git 或操作文件路径不符合 helper/schema 约束时停止快照更新。
 
 ### 操作文件
 
@@ -59,7 +58,9 @@ role_details:
 
 只认角色自身显式 status=running 的时段；服务端累计每个角色用时及其并集作为任务用时，视图不计时或推算。等待、暂停、全局阻断及结束会停止计时；首次快照可提供实测基线，后续值不覆盖服务端记录。
 
-采集器只采用最近 60 分钟内的当前主会话观测；压缩、过期或缺少观测时不保留上次遥测字段。最多记录 10 项请求完成观测 {observed_at_ms,retried}；无生命周期证据不推断成功。服务端只在内存保留最多 128 个 view，重启后重新建立基线。
+服务端只在内存保留最多 128 个 view，重启后重新建立基线。从插件 0.1.5 起，每次有效更新时服务端用宿主提供的 `params._meta.threadId` 定位当前主会话。它只读访问本地 `CODEX_HOME`（默认 `~/.codex`）下的会话记录和 `logs_2.sqlite`，不轮询、不联网。缺少有效标识、无法唯一确认主会话或找不到可用观测时，隐藏相应指标，不阻断快照更新。不要用项目路径、最近会话或进程的 `CODEX_THREAD_ID` 推断归属。
+
+只采用过去 60 分钟内的观测；上下文输入量与窗口取自同一条记录，压缩后待新观测恢复。网络图标反映最近最多 10 次已完成请求的重试情况，不代表实时网速。请求日志不可用时仍可展示上下文。结果仅通过 `result._meta["survey-corps/telemetry"]` 传给视图，不在 `content` 或 `structuredContent.snapshot` 中返回遥测，不输出会话标识、请求内容或原始日志。旧版内联遥测仍校验，但新服务不使用或回传它。
 
 ## 实现定位
 
@@ -76,8 +77,8 @@ role_details:
 
 ## 职责边界
 
-视图只从快照派生界面，不授予角色权限，也不改变状态、交接、计时或完成门禁。缺少可选字段时隐藏相应展示；字段非法、快照无效或工具报错时显示错误并隐藏整个旧视图，不推断、不回退或恢复旧数据。
+视图从快照和当次工具结果中的遥测派生界面，不授予角色权限，也不改变状态、交接、计时或完成门禁。缺少可选字段时隐藏相应展示；字段非法、快照无效或工具报错时显示错误并隐藏整个旧视图，不推断、不回退或恢复旧数据。
 
-视图不读取本机配置，不采集文件活动、Git 或会话日志，也不渲染状态机、resume_state、逻辑 ID、项目名或完整交接记录。快照文本使用 textContent。宿主打开面板和实际视觉兼容性须在对应客户端验证。
+前端视图不读取本机配置，不采集文件活动、Git 或会话日志，也不渲染状态机、resume_state、逻辑 ID、项目名或完整交接记录。快照文本使用 textContent。宿主打开面板和实际视觉兼容性须在对应客户端验证。
 
 插件注册见根目录 [README.md](../../README.md#任务视图插件的注册与更新)。

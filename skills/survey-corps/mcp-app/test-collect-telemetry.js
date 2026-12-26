@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { testWorkUnit } = require("./test-work-unit-fixture");
 const { collectRollout, collectRolloutFile, collectTelemetry, readRequestSamples } = require("./collect-telemetry");
 
 const threadId = "11111111-1111-1111-1111-111111111111";
@@ -120,6 +122,38 @@ try {
   db.close();
 }
 
+function checkViewResponses(root, primary, secondary) {
+  const snapshot = {
+    view_id: "sc-task-view:test", state: "planned",
+    work_unit: testWorkUnit({ roles: [], telemetry: { final_disconnect_at_ms: Date.now() } }),
+  };
+  const cases = [
+    [threadId, primary], [otherThread, secondary], [undefined, null],
+    ["bad-thread", null], [turnA, null], [threadId, primary],
+  ];
+  const requests = cases.map(([id], index) => JSON.stringify({
+    jsonrpc: "2.0", id: index, method: "tools/call",
+    params: { name: "show_sc_task_view", _meta: { threadId: id }, arguments: { snapshot } },
+  }));
+  const run = spawnSync(process.execPath, [path.join(__dirname, "server.js")], {
+    env: { ...process.env, CODEX_HOME: root, CODEX_THREAD_ID: otherThread },
+    input: requests.join("\n") + "\n", encoding: "utf8", timeout: 10000,
+  });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  const replies = run.stdout.trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(replies.length, cases.length);
+  for (const [index, reply] of replies.entries()) {
+    assert.equal(reply.id, index);
+    assert.equal(reply.error, undefined);
+    const { _meta, ...visible } = reply.result;
+    assert.deepEqual(_meta, { "survey-corps/telemetry": cases[index][1] });
+    assert.equal(visible.structuredContent.snapshot.view_id, snapshot.view_id);
+    assert.doesNotMatch(JSON.stringify(visible), /telemetry|input_tokens|request_samples|final_disconnect_at_ms/);
+    assert.ok(!JSON.stringify(reply).includes(threadId) && !JSON.stringify(reply).includes(otherThread));
+  }
+}
+
 const telemetryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sc-telemetry-large-rollout-"));
 try {
   const now = Date.now();
@@ -134,6 +168,14 @@ try {
     Buffer.from('{"timestamp":'),
   ]);
   fs.writeFileSync(path.join(sessionDirectory, `rollout-large-${threadId}.jsonl`), rollout);
+
+  const secondFile = path.join(sessionDirectory, `rollout-second-${otherThread}.jsonl`);
+  const secondTime = new Date(now - 500).toISOString();
+  const secondary = { context: { input_tokens: 82, window_tokens: 100, observed_at_ms: now - 500 } };
+  fs.writeFileSync(secondFile, records(session(otherThread), { ...usage, timestamp: secondTime }));
+  assert.deepEqual(collectTelemetry(otherThread, telemetryRoot), secondary, "missing SQLite must not hide context");
+  fs.writeFileSync(path.join(sessionDirectory, `rollout-child-${turnA}.jsonl`),
+    records({ ...child, payload: { ...child.payload, id: turnA } }, recentUsage));
 
   const database = new DatabaseSync(path.join(telemetryRoot, "logs_2.sqlite"));
   try {
@@ -154,6 +196,11 @@ try {
   }, "large rollout collection must return a recent context observation");
   assert.deepEqual(telemetry.request_samples, [{ observed_at_ms: now, retried: false }],
     "large rollout collection must continue through to recent request samples");
+  checkViewResponses(telemetryRoot, telemetry, secondary);
+  for (const offset of [-3600001, 3600000]) {
+    fs.appendFileSync(secondFile, records({ ...usage, timestamp: new Date(now + offset).toISOString() }));
+    assert.deepEqual(collectTelemetry(otherThread, telemetryRoot), {}, "stale and future contexts are discarded");
+  }
 } finally {
   fs.rmSync(telemetryRoot, { recursive: true, force: true });
 }

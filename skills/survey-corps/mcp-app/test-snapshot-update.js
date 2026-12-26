@@ -13,28 +13,15 @@ async function main() {
   assert.match(taskView, /snapshot-update\.js/);
   assert.doesNotMatch(taskView, /\{\} 仅恢复服务端|fallbackDirectory|existingTelemetry\.request_samples/);
 
-  const saved = new Map(), calls = [], gitCalls = [], telemetryCalls = [], output = [];
-  let mode = "ok", gitMode = "ok", telemetryMode = "ok", branch = "codex/snapshot-update-test";
-  let collectedTelemetry = {}, observedNow = Date.now();
+  const calls = [], gitCalls = [], output = [];
+  let mode = "ok", gitMode = "ok";
+  const branch = "codex/snapshot-update-test", observedNow = Date.now();
   const copy = value => JSON.parse(JSON.stringify(value));
-  const sourceDirectory = path.resolve(__dirname);
   const context = vm.createContext({
-    load: key => {
-      assert.equal(key, "sc-telemetry-workdir", "the helper must not read a snapshot cache");
-      return saved.get(key);
-    },
     text: value => output.push(value),
-    Date: { now: () => observedNow },
     tools: {
       exec_command: async args => {
-        if (args.cmd === "node --no-warnings ./collect-telemetry.js") {
-          telemetryCalls.push({ ...args });
-          if (telemetryMode === "throw") throw new Error("collector unavailable");
-          return telemetryMode === "error"
-            ? { exit_code: 1, output: "collector unavailable" }
-            : { exit_code: 0, output: JSON.stringify(collectedTelemetry) };
-        }
-        if (args.cmd !== "git rev-parse --show-toplevel --abbrev-ref HEAD") throw new Error("unexpected command");
+        assert.equal(args.cmd, "git rev-parse --show-toplevel --abbrev-ref HEAD", "the helper must not run the telemetry collector");
         gitCalls.push({ ...args });
         if (gitMode === "throw") throw new Error("git unavailable");
         return gitMode === "error"
@@ -55,11 +42,6 @@ async function main() {
   });
   const updater = vm.runInContext(helperSource, context);
   const update = (viewId, change, snapshot) => updater(viewId, change, snapshot, validateSnapshot);
-  saved.set("sc-telemetry-workdir", sourceDirectory);
-  collectedTelemetry = {
-    context: { input_tokens: 82, window_tokens: 100, observed_at_ms: observedNow - 1000 },
-    request_samples: Array.from({ length: 10 }, (_, index) => ({ observed_at_ms: observedNow - 2000 + index, retried: false })),
-  };
   const initial = {
     view_id: "A", state: "dev_in_progress",
     work_unit: { work_unit_id: "A", target: "change", task_type: "功能开发", roles: ["dev"], reference_version: "v1", project_root: "D:/project/root", git: { repository: "stale", branch: "main" }, telemetry: { context: { input_tokens: 1, window_tokens: 100, observed_at_ms: observedNow - 1 }, request_samples: [{ observed_at_ms: observedNow - 1, retried: true }] } },
@@ -67,10 +49,9 @@ async function main() {
   };
   const original = copy(initial);
   await update("A", () => {}, initial);
-  assert.equal(telemetryCalls[0].workdir, sourceDirectory, "collector reads only the explicitly supplied Skill directory");
+  assert.equal(gitCalls.length, 1, "only Git metadata requires a command");
   assert.equal(gitCalls[0].workdir, initial.work_unit.project_root, "Git reads only the explicit project root");
-  assert.deepEqual(calls[0].work_unit.telemetry.context, collectedTelemetry.context);
-  assert.equal(calls[0].work_unit.telemetry.request_samples.length, 10);
+  assert.equal(Object.hasOwn(calls[0].work_unit, "telemetry"), false, "legacy observations must not be sent to MCP");
   assert.deepEqual(calls[0].work_unit.git, { repository: "kyojin", branch });
   assert.deepEqual(initial, original, "the caller's snapshot must remain unchanged");
   assert.deepEqual(output, ["updated"]);
@@ -87,7 +68,10 @@ async function main() {
   const withoutRoot = copy(current);
   delete withoutRoot.work_unit.project_root;
   withoutRoot.work_unit.git = { repository: "caller", branch: "explicit" };
-  await update("A", () => {}, withoutRoot);
+  const beforeNoRoot = gitCalls.length;
+  await update("A", value => { value.work_unit.telemetry = copy(initial.work_unit.telemetry); }, withoutRoot);
+  assert.equal(gitCalls.length, beforeNoRoot, "without a project root no commands are needed");
+  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "telemetry"), false, "the change callback cannot supply display observations");
   assert.deepEqual(calls.at(-1).work_unit.git, withoutRoot.work_unit.git, "without project_root the helper preserves caller-provided Git data");
 
   const failureCount = calls.length;
@@ -95,11 +79,10 @@ async function main() {
     ["Git metadata", value => { value.work_unit.git.extra = true; }],
     ["telemetry", value => { value.work_unit.telemetry.extra = true; }],
   ]) {
-    const invalid = copy(current), gitCount = gitCalls.length, telemetryCount = telemetryCalls.length;
+    const invalid = copy(initial), gitCount = gitCalls.length;
     mutate(invalid);
-    await assert.rejects(update("A", () => {}, invalid), /full authoritative snapshot/, `${name} must satisfy the current snapshot schema before collection`);
+    await assert.rejects(update("A", () => {}, invalid), /full authoritative snapshot/, `${name} must satisfy the current snapshot schema before updating`);
     assert.equal(gitCalls.length, gitCount, `${name} schema errors must stop before reading Git`);
-    assert.equal(telemetryCalls.length, telemetryCount, `${name} schema errors must stop before collecting telemetry`);
     assert.equal(calls.length, failureCount, `${name} schema errors must stop before rendering`);
   }
   await assert.rejects(update("wrong", () => {}, initial), /full authoritative snapshot/);
@@ -133,40 +116,6 @@ async function main() {
   const invalidRootViewCount = calls.length;
   await assert.rejects(update("A", value => { value.work_unit.project_root = "relative/path"; value.role_details.dev.summary = "invalid root"; }, current), /absolute local directory/);
   assert.equal(calls.length, invalidRootViewCount, "an invalid project root must stop before rendering");
-
-  telemetryMode = "ok";
-  collectedTelemetry = { extra: true };
-  const invalidCollectorViewCount = calls.length, invalidCollectorReadCount = telemetryCalls.length;
-  await assert.rejects(update("A", () => {}, current), /Telemetry collector output must satisfy the current snapshot schema/);
-  assert.equal(calls.length, invalidCollectorViewCount, "collector output must satisfy the current schema before rendering");
-  assert.equal(telemetryCalls.length, invalidCollectorReadCount + 1, "collector contract is checked at its source");
-
-  collectedTelemetry = {};
-  await update("A", value => { value.role_details.dev.summary = "no new observations"; }, current);
-  assert.equal(Object.hasOwn(calls.at(-1).work_unit, "telemetry"), false, "empty samples remove prior telemetry rather than retaining it");
-  const failedTelemetryViewCount = calls.length;
-  telemetryMode = "throw";
-  await assert.rejects(update("A", value => { value.role_details.dev.summary = "collector failed"; }, current), /collector/);
-  assert.equal(calls.length, failedTelemetryViewCount, "collector failure must stop before rendering");
-  telemetryMode = "error";
-  await assert.rejects(update("A", () => {}, current), /collect telemetry/);
-  assert.equal(calls.length, failedTelemetryViewCount, "a non-zero collector exit must stop before rendering");
-  telemetryMode = "ok";
-  collectedTelemetry = {
-    context: { input_tokens: 10, window_tokens: 100, observed_at_ms: observedNow - 3600001 },
-    request_samples: [{ observed_at_ms: observedNow - 3600000, retried: true }, { observed_at_ms: observedNow + 1, retried: false }],
-    final_disconnect_at_ms: observedNow - 3600001,
-  };
-  await update("A", () => {}, current);
-  assert.deepEqual(calls.at(-1).work_unit.telemetry, { request_samples: [collectedTelemetry.request_samples[0]] },
-    "only observations inside the current hour belong to the update");
-
-  saved.delete("sc-telemetry-workdir");
-  const beforeTelemetryCalls = telemetryCalls.length;
-  const beforeMissingDirectoryViewCount = calls.length;
-  await assert.rejects(update("A", value => { value.role_details.dev.summary = "collector path absent"; }, current), /sc-telemetry-workdir must be set/);
-  assert.equal(telemetryCalls.length, beforeTelemetryCalls, "an absent collector path is not searched elsewhere");
-  assert.equal(calls.length, beforeMissingDirectoryViewCount, "an absent collector path must stop before rendering");
 
   console.log("Snapshot update helper passed: explicit snapshots, same-view updates and no fallback data.");
 }

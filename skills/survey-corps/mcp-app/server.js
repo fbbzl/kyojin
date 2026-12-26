@@ -4,6 +4,7 @@
 // Minimal MCP stdio server; runtime schema validation uses generated local code.
 const { readTaskViewDocument } = require("./task-view-template");
 const { createElapsedTracker } = require("./elapsed-tracker");
+const { collectViewTelemetry } = require("./collect-telemetry");
 const { createWorkflowStateMachine } = require("./workflow-state-machine");
 const { absoluteFilePath } = require("./workflow-policy");
 
@@ -12,7 +13,7 @@ const APP_MIME = "text/html;profile=mcp-app";
 const SYSTEM_LOCALE = Intl.DateTimeFormat().resolvedOptions().locale;
 const MAX_FRAME_BYTES = 256 * 1024;
 const MAX_SNAPSHOT_BYTES = 200 * 1024;
-const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-11-25"]);
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-06-18", "2025-11-25"]);
 const SNAPSHOT_SCHEMA = require("./snapshot.schema.json");
 const ROLE_STATUSES = SNAPSHOT_SCHEMA.definitions.roleStatus.enum.join(", ");
 const validateSnapshotSchema = require("./snapshot-validator");
@@ -27,8 +28,15 @@ function send(message) {
 }
 function failure(id, code, message) { send({ jsonrpc: "2.0", id, error: { code, message } }); }
 function appHtml() { return readTaskViewDocument(SYSTEM_LOCALE); }
-function viewResponse(id, snapshot, message) {
-  return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: message }], structuredContent: { snapshot } } };
+function viewResponse(id, snapshot, threadId) {
+  return {
+    jsonrpc: "2.0", id,
+    result: {
+      content: [{ type: "text", text: "SC Agent Tree 已更新。" }],
+      structuredContent: { snapshot },
+      _meta: { "survey-corps/telemetry": collectViewTelemetry(threadId) },
+    },
+  };
 }
 function isObject(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
 function resource(text) { return { uri: APP_URI, mimeType: APP_MIME, text }; }
@@ -55,7 +63,7 @@ function validateSnapshot(snapshot) {
   return null;
 }
 function handle(id, method, params) {
-  if (method === "initialize") { const protocolVersion=params?.protocolVersion; if (!SUPPORTED_PROTOCOL_VERSIONS.has(protocolVersion)) return failure(id, -32602, "Unsupported protocol version"); return send({ jsonrpc: "2.0", id, result: { protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "survey-corps-task-view", version: "0.1.4" } } }); }
+  if (method === "initialize") { const protocolVersion=params?.protocolVersion; if (!SUPPORTED_PROTOCOL_VERSIONS.has(protocolVersion)) return failure(id, -32602, "Unsupported protocol version"); return send({ jsonrpc: "2.0", id, result: { protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "survey-corps-task-view", version: "0.1.5" } } }); }
   if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });
   if (method === "resources/list") return send({ jsonrpc: "2.0", id, result: { resources: [{ uri: APP_URI, name: "SC Agent Tree", description: "Survey Corps task view MCP App", mimeType: APP_MIME }] } });
   if (method === "resources/read") { if (params?.uri !== APP_URI) return failure(id, -32602, "Unknown resource URI"); return send({ jsonrpc: "2.0", id, result: { contents: [resource(appHtml())] } }); }
@@ -69,25 +77,26 @@ function handle(id, method, params) {
     if (!hasSnapshot) return failure(id, -32602, "show_sc_task_view requires a full snapshot");
     const snapshotError = validateSnapshot(args.snapshot);
     if (snapshotError) return failure(id, -32602, snapshotError);
-    const message = "SC Agent Tree 已更新。";
-    let snapshot, frameExceeded = false;
+    // Legacy callers may still send inline telemetry. Never trust it or echo it to the model.
+    delete args.snapshot.work_unit.telemetry;
+    let response, frameExceeded = false;
     const acceptSnapshot = candidate => {
       if (Buffer.byteLength(JSON.stringify(candidate), "utf8") > MAX_SNAPSHOT_BYTES) return false;
-      frameExceeded = Buffer.byteLength(`${JSON.stringify(viewResponse(id, candidate, message))}\n`, "utf8") > MAX_FRAME_BYTES;
+      response = viewResponse(id, candidate, params._meta?.threadId);
+      frameExceeded = Buffer.byteLength(`${JSON.stringify(response)}\n`, "utf8") > MAX_FRAME_BYTES;
       return !frameExceeded;
     };
     try {
       // The state machine validates workflow policy; the timer receives only its resolved active role.
       const result = workflowStateMachine.dispatch({ type: "SNAPSHOT_RECEIVED", snapshot: args.snapshot }, activeRole => elapsedTracker.update(args.snapshot, acceptSnapshot, activeRole));
       if (result.error) return failure(id, -32602, result.error);
-      snapshot = result.value;
+      if (!result.value) return failure(id, frameExceeded ? -32603 : -32602, frameExceeded ? "Response exceeds 256 KiB" : "snapshot exceeds 200 KiB after adding elapsed time");
     }
     catch (error) {
       if (error instanceof RangeError) return failure(id, -32000, error.message);
       throw error;
     }
-    if (!snapshot) return failure(id, frameExceeded ? -32603 : -32602, frameExceeded ? "Response exceeds 256 KiB" : "snapshot exceeds 200 KiB after adding elapsed time");
-    return send(viewResponse(id, snapshot, message));
+    return send(response);
   }
   failure(id, -32601, `Method not found: ${method}`);
 }

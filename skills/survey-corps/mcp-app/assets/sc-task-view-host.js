@@ -24,8 +24,19 @@
     root.hidden = true;
   }
 
-  function renderSnapshot(snapshot) {
-    render(root, snapshot, { systemLocale });
+  function displaySnapshot(snapshot, meta) {
+    const key = "survey-corps/telemetry";
+    // Only legacy results without the server field may use inline observations.
+    if (!Object.hasOwn(meta ?? {}, key)) return snapshot;
+    const telemetry = meta[key];
+    const work = { ...snapshot.work_unit };
+    if (telemetry && typeof telemetry === "object" && !Array.isArray(telemetry) && Object.keys(telemetry).length) work.telemetry = telemetry;
+    else delete work.telemetry;
+    return { ...snapshot, work_unit: work };
+  }
+
+  function renderSnapshot(snapshot, meta) {
+    render(root, displaySnapshot(snapshot, meta), { systemLocale });
     document.documentElement.lang = root.lang;
     root.hidden = false;
     loading.hidden = true;
@@ -54,7 +65,7 @@
       }
       const snapshot = result.structuredContent?.snapshot;
       if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) throw new TypeError("Task view result requires a snapshot object");
-      renderSnapshot(snapshot);
+      renderSnapshot(snapshot, result._meta);
     } catch (error) {
       showError(error);
     }
@@ -64,6 +75,6 @@
     jsonrpc: "2.0",
     id: "sc-ui-init",
     method: "ui/initialize",
-    params: { protocolVersion: "2026-01-26", appInfo: { name: "survey-corps-task-view", version: "0.1.4" }, appCapabilities: {} },
+    params: { protocolVersion: "2026-01-26", appInfo: { name: "survey-corps-task-view", version: "0.1.5" }, appCapabilities: {} },
   }, "*");
 })();

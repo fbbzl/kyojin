@@ -1,6 +1,6 @@
 {
   "name": "survey-corps-task-view",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Read-only Survey Corps task-view MCP App.",
   "mcpServers": "./.mcp.json"
 }

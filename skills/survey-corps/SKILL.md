@@ -2,7 +2,7 @@
 name: survey-corps
 description: "Coordinate engineering tasks across the smallest necessary role chain, with evidence-based handoffs and escalation for high-risk changes. The shorthand sc starts this workflow."
 metadata:
-  version: 3.0.18
+  version: 3.0.19
 ---
 
 # 调查兵团
@@ -49,7 +49,7 @@ CR 首次通过前，QA 保持 pending；获授权的[独立测试资产返修](
 显式启动 sc 后，立即按[任务视图说明](TASK-VIEW.md#快照更新)为当前工作单元提交首个快照。唯一展示路径为 show_sc_task_view(snapshot) -> ui://survey-corps/task-view -> 宿主内嵌 iframe；禁止本地 HTML、文本、Markdown、Mermaid 等替代视图。
 
 - 工具缺失、MCP App 无法加载或调用失败时，将工作单元置为 blocked，停止角色启动和交接；报告实际错误及恢复条件。只有插件和 MCP Apps 已启用、工具在可用的新会话中可调用后才能重试。
-- 编排者在角色启动、交接、状态、风险、证据变化及实际操作文件切换时串行提交完整快照。视图仅展示，不改变状态、交接和完成门禁。
+- 编排者在角色启动、交接、状态、风险、证据变化及实际操作文件切换时串行提交完整快照。遥测由 MCP 服务端按请求采集，编排者不采集或填入快照。视图仅展示，不改变状态、交接和完成门禁。
 - `view_id` 固定为 `sc-task-view:<work_unit_id>`，不是路径或文件名。
 - 全局 blocked 的合法来源包括已确认的 P0/P1、未授权执行、任务视图 MCP 不可用、subagent 不可用或交接证据无法回收。
 
